@@ -31,7 +31,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
@@ -39,18 +39,18 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .brand {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   margin-right: auto;
 }
 
-.brand h1 { font-size: 19px; letter-spacing: 0.5px; }
-.brand span { font-size: 11px; color: var(--muted); }
+.brand h1 { font-size: 17px; letter-spacing: 0.5px; }
+.brand span { font-size: 10.5px; color: var(--muted); }
 
 .stat {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 4px;
+  padding: 4px 8px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -79,6 +79,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 button.primary { background: var(--teal); color: #fff; border-color: var(--teal); }
 button.primary:hover { background: #178378; }
 button.active { background: var(--teal-soft); border-color: var(--teal); color: #126a61; font-weight: 600; }
+.topbar button { padding: 5px 9px; font-size: 12px; }
+.topbar input[type="range"] { width: 54px; vertical-align: middle; padding: 0; }
 
 .layout {
   display: grid;

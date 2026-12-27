@@ -17,7 +17,9 @@
   <div class="stat hp"><span class="k">月心花</span><span class="v" id="s-hp">3/3</span></div>
   <div class="stat"><span class="k">波次</span><span class="v" id="s-wave">0/10</span></div>
   <div class="stat coin"><span class="k">金币</span><span class="v" id="s-coin">600</span></div>
+  <div class="stat dia"><span class="k">星辉</span><span class="v" id="s-shard">0</span></div>
   <div class="stat dia"><span class="k">钻石</span><span class="v" id="s-dia">0</span></div>
+  <button id="btn-tech">月辉科技</button>
   <button id="btn-sound">音效：开</button>
   <input type="range" id="vol" min="0" max="100" value="60" title="音量" style="width:66px;padding:0;vertical-align:middle">
   <button id="btn-pause">暂停</button>
@@ -67,6 +69,16 @@
       <h2>下波预告 <small>提前布阵</small></h2>
       <div class="info" id="wave-preview" style="min-height:38px">准备阶段：先种露珠草与豆藤</div>
       <div class="hint" id="treasure-list" style="margin-top:4px"></div>
+    </div>
+
+    <div class="card">
+      <h2>波间成长 <small>休整期可用</small></h2>
+      <div class="modes">
+        <button id="buy-level">全场 +1 级<br><small>2 星辉 + 40 金币</small></button>
+        <button id="buy-hp">修复月心花<br><small>60 金币</small></button>
+        <button id="buy-graft">本波接穗 +1<br><small>30 金币</small></button>
+        <button id="buy-shard">兑换星辉<br><small>50 金币 → 1</small></button>
+      </div>
     </div>
 
     <div class="card">
@@ -123,6 +135,8 @@
       <li><strong>铲除</strong>：按 X → 点击植物。休整期免费 1 次，战斗中普通 10 露水 / 嫁接体 25 露水。</li>
       <li><strong>Boss 破盾</strong>：让两种不同「嫁接特性」的嫁接体在 1.5 秒内先后命中潮汐巨像。</li>
       <li><strong>奖励</strong>：金币解锁植物图纸；宝物每波三选一；钻石只解锁花园主题与外观，不影响胜负。</li>
+      <li><strong>升级</strong>：植物靠击杀积累经验自动升级（Lv1→Lv5，外观也会变化，伤害/攻速/血量提升）；敌人按波次提升属性，第 3 波起带「铁甲/疾行/再生/分裂/反刺」精英词条，巨像分三阶段狂暴。</li>
+      <li><strong>奖励</strong>：击杀掉落金币/露水/星辉（点一下立刻拾取，2.8 秒后自动收取）；无伤通关与每 3 波开宝箱；休整期可花星辉全场升级；顶栏「月辉科技」提供永久成长。</li>
       <li><strong>音效</strong>：顶栏「音效：开/关」与音量滑块；首次点击画面后浏览器才允许发声。</li>
     </ul>
     <div class="actions"><button id="btn-help-close">关闭</button></div>
@@ -135,6 +149,23 @@
     <p>每首次通关第 5 波与第 10 波各获得 10 钻石。</p>
     <div class="themegrid" id="theme-grid"></div>
     <div class="actions"><button id="btn-themes-close">关闭</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-chest" hidden>
+  <div class="modal">
+    <h2 id="chest-title">开启宝箱</h2>
+    <p>每 3 波或连续 3 波无伤触发宝箱，三选一领取战利品。</p>
+    <div class="choices" id="chest-choices"></div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-tech" hidden>
+  <div class="modal">
+    <h2>月辉科技 <small style="color:var(--muted);font-weight:400">局外永久成长，用金币解锁</small></h2>
+    <p>每一局都能带着上一局的积累重新开始，难度与成长同步上升。</p>
+    <div class="choices" id="tech-grid" style="grid-template-columns:repeat(2,1fr)"></div>
+    <div class="actions"><button id="btn-tech-close">关闭</button></div>
   </div>
 </div>
 

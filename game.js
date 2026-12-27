@@ -132,6 +132,24 @@ const Sound = {
         this.noise(0.09, 0.06, 900);
         this.tone(240, 0.09, 'triangle', 0.05, 150);
         break;
+      case 'levelup':
+        [659, 880, 1175].forEach((f, i) => this.tone(f, 0.18, 'triangle', 0.08, f * 1.02, i * 0.06));
+        break;
+      case 'pickup':
+        if (!this.throttle('pickup', 0.05)) break;
+        this.tone(1047, 0.07, 'sine', 0.05, 1568);
+        break;
+      case 'chest':
+        [523, 659, 784, 1047, 1318].forEach((f, i) => this.tone(f, 0.24, 'triangle', 0.09, f, i * 0.08));
+        break;
+      case 'elite':
+        this.tone(196, 0.35, 'sawtooth', 0.08, 150);
+        this.tone(294, 0.30, 'square', 0.04, 220, 0.12);
+        break;
+      case 'roar':
+        this.tone(110, 0.65, 'sawtooth', 0.14, 55);
+        this.noise(0.5, 0.12, 500);
+        break;
       case 'ui':
         this.tone(700, 0.035, 'sine', 0.03, 900);
         break;
@@ -189,6 +207,19 @@ const TREASURES = [
   { id:'sanctuary', name:'月心庇护', desc:'月心花恢复 1 点生命；已满则改为 +80 金币。' }
 ];
 
+const AFFIXES = [
+  { id:'armor', name:'铁甲', wave:3, color:'#7d96a8', desc:'额外减伤 30%' },
+  { id:'swift', name:'疾行', wave:4, color:'#e3a24b', desc:'移速 +30%' },
+  { id:'regen', name:'再生', wave:5, color:'#5cb87a', desc:'每秒回血 2%' },
+  { id:'split', name:'分裂', wave:6, color:'#b97ad0', desc:'死亡分裂小怪' },
+  { id:'spike', name:'反刺', wave:8, color:'#d96452', desc:'受击反弹 6 伤' }
+];
+const TECHS = [
+  { id:'dewStart', name:'丰沛晨露', desc:'每级起始露水 +30', max:5, base:150, step:120 },
+  { id:'graftStart', name:'丰饶接穗', desc:'起始与每波接穗 +1', max:2, base:400, step:500 },
+  { id:'baseLv', name:'月辉育苗', desc:'新种植物初始等级 +1', max:3, base:500, step:450 },
+  { id:'hpStart', name:'月心加固', desc:'月心花生命上限 +1', max:2, base:600, step:700 }
+];
 const THEMES = [
   { id:'dawn',  name:'晨曦花园', cost:0,  sky:'#dcefe9', lawnA:'#cbe5c8', lawnB:'#bcdcb9', sea:'#a7d7dd', grid:'#a9cfa9' },
   { id:'moon',  name:'月夜花园', cost:10, sky:'#cdd8ec', lawnA:'#bfd5cf', lawnB:'#afc9c2', sea:'#9dbdd8', grid:'#9dbbb4' },
@@ -203,7 +234,7 @@ const cx = c => BX + c * CW + CW / 2;
 const cy = r => BY + r * CH + CH / 2;
 
 function loadMeta() {
-  const base = { coins:600, diamonds:0, unlocked:['dew','bean','frost','stone'], bestWave:0, discovered:[], theme:'dawn', free5:false, free10:false, sound:true, volume:0.6 };
+  const base = { coins:600, diamonds:0, unlocked:['dew','bean','frost','stone'], bestWave:0, discovered:[], theme:'dawn', free5:false, free10:false, sound:true, volume:0.6, techs:{}, chests:0, noHitWaves:0 };
   try {
     const raw = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}');
     return Object.assign(base, raw);
@@ -215,7 +246,8 @@ function saveMeta() {
 
 const S = {
   phase:'start', wave:0, dew:150, grafts:2, graftCap:2, hp:3,
-  plants:[], enemies:[], bullets:[], particles:[], floats:[],
+  plants:[], enemies:[], bullets:[], particles:[], floats:[], drops:[], corpses:[],
+  shards:0, shake:0, waveDamage:0, noHitStreak:0, chestChoices:[],
   mode:'plant', selected:null, graftMain:null, hover:null,
   time:0, paused:false, spawnQueue:[], spawnTimer:0, interTimer:0,
   tide:{ blockCol:-1, frost:false, surgeRow:-1, surgeTimer:0, surgeCd:0, greedyCol:-1, greedyTimer:0 },
@@ -265,25 +297,53 @@ function isBlocked(r, c) {
   return false;
 }
 
+const techLv = id => S.meta.techs[id] || 0;
+
 function newRun() {
   S.phase = 'prep';
-  S.wave = 0; S.dew = 150; S.grafts = 2; S.graftCap = 2; S.hp = 3;
+  S.wave = 0;
+  S.dew = 150 + techLv('dewStart') * 30;
+  S.graftCap = 2 + techLv('graftStart');
+  S.grafts = S.graftCap;
+  S.hp = 3 + techLv('hpStart');
+  S.maxHp = S.hp;
+  S.shards = 0; S.shake = 0; S.waveDamage = 0; S.noHitStreak = 0; S.bonusGrafts = 0;
   S.plants = []; S.enemies = []; S.bullets = []; S.particles = []; S.floats = [];
+  S.drops = []; S.corpses = [];
   S.spawnQueue = []; S.spawnTimer = 0; S.interTimer = 0;
   S.tide = { blockCol:-1, frost:false, surgeRow:-1, surgeTimer:0, surgeCd:0, greedyCol:-1, greedyTimer:0 };
-  S.treasures = []; S.treasureChoices = []; S.freeGraft = false; S.saltWard = false;
+  S.treasures = []; S.treasureChoices = []; S.chestChoices = []; S.freeGraft = false; S.saltWard = false;
   S.moonleaf = false; S.backflowUsed = false; S.greedy = false; S.compass = false;
   S.deeproot = false; S.icebox = false; S.ember = false;
   S.mode = 'plant'; S.selected = null; S.graftMain = null; S.paused = false;
   S.freeRemoveUsed = false; S.backflow = false;
   S.tut = 0;
   S.log = [];
-  $('ov-end').hidden = true; $('ov-treasure').hidden = true;
+  $('ov-end').hidden = true; $('ov-treasure').hidden = true; $('ov-chest').hidden = true;
   $('btn-wave').disabled = false;
   $('btn-wave').textContent = '开始第 1 波';
-  log('新的一局开始：先种露珠草与豆藤，再把相邻植物嫁接。');
+  log('新的一局开始：击杀可拾取金币/星辉，植物会随战斗升级，敌人每波也变强。');
   setMode('plant');
   renderUI();
+}
+
+function plantLevelUp(p) {
+  p.lv = (p.lv || 1) + 1;
+  const gain = 0.18;
+  p.maxHp = Math.round(p.maxHp * (1 + gain));
+  p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * gain));
+  if (p.maxShield > 0) { p.maxShield = Math.round(p.maxShield * 1.12); p.shield = Math.min(p.maxShield, p.shield + 30); }
+  p.levelGlow = 1.0;
+  burst(cx(p.c), cy(p.r), '#f0cf5a', 18);
+  floatText(cx(p.c), cy(p.r) - 28, 'Lv.' + p.lv + ' 升级！', '#d9922c');
+  Sound.play('levelup');
+  log(PLANTS[p.type].name + (isGraft(p) ? '·' + p.graftTag : '') + ' 升至 Lv.' + p.lv);
+}
+
+function gainPlantXp(p, amount) {
+  p.xp = (p.xp || 0) + amount;
+  const need = 24 + (p.lv - 1) * 20;
+  if (p.xp >= need && p.lv < 5) { p.xp -= need; plantLevelUp(p); }
 }
 
 function addPlant(type, r, c) {
@@ -292,11 +352,13 @@ function addPlant(type, r, c) {
   if (isBlocked(r, c)) { info('此格被潮水封锁，无法种植。'); return false; }
   if (S.dew < def.cost) { info('露水不足，需要 ' + def.cost + '。'); return false; }
   S.dew -= def.cost;
+  const startLv = 1 + techLv('baseLv');
+  const hp0 = Math.round(def.hp * (1 + 0.18 * (startLv - 1)));
   const p = {
-    id:S.uid++, type, r, c, hp:def.hp, maxHp:def.hp,
+    id:S.uid++, type, r, c, hp:hp0, maxHp:hp0, lv:startLv, xp:0, levelGlow:0,
     graftTag:null, age:0, shield:0, maxShield:0, saltWard:false,
     shootCd:0.3, prodCd:def.tag==='产出'?8:0, pullCd:6, bombCd:0.5,
-    recoil:0, flash:0
+    recoil:0, flash:0, blink:rand(1,4), charge:0, squash:0
   };
   if (S.saltWard && !S.plants.some(q => q.r === r)) p.saltWard = true;
   S.plants.push(p);
@@ -335,8 +397,10 @@ function doGraft(main, donor) {
   main.graftTag = tag;
   main.hp = Math.max(main.hp, PLANTS[main.type].hp * 0.7);
   main.maxHp = Math.max(main.maxHp, main.hp);
-  if (tag === '护壁') { main.shield = 180; main.maxShield = 180; }
+  if (tag === '护壁') { main.shield = Math.round(180 * (1 + 0.18 * (main.lv - 1))); main.maxShield = main.shield; }
   if (donor.saltWard) main.saltWard = true;
+  gainPlantXp(main, 12 + (donor.lv - 1) * 6);
+  main.levelGlow = 0.8;
   removePlant(donor, 0);
   const key = [PLANTS[main.type].tag, tag].sort().join('+');
   if (!S.meta.discovered.includes(key)) {
@@ -362,10 +426,12 @@ function startWave(n) {
   S.wave = n;
   const w = WAVES[n - 1];
   S.phase = 'playing';
-  S.graftCap = 2 + (S.compass ? 1 : 0) + (S.deeproot ? 1 : 0);
+  S.graftCap = 2 + techLv('graftStart') + (S.compass ? 1 : 0) + (S.deeproot ? 1 : 0) + S.bonusGrafts;
+  S.bonusGrafts = 0;
   S.grafts = S.graftCap;
   S.graftsUsed = 0;
   S.backflowUsed = false;
+  S.waveDamage = 0;
   S.tide.blockCol = (w.tide === 'high') ? 8 : -1;
   S.tide.frost = (w.tide === 'frost');
   S.tide.surgeRow = -1; S.tide.surgeTimer = 0;
@@ -379,7 +445,7 @@ function startWave(n) {
   Sound.play('waveStart');
   if (n === 1 && S.tut === 5) S.tut = 6;
   $('ov-treasure').hidden = true;
-  log('第 ' + n + ' 波 · ' + w.label + '（接穗补至 ' + S.grafts + '）');
+  log('第 ' + n + ' 波 · 威胁 Lv.' + n + ' · ' + w.label + '（敌人属性随波次提升，接穗 ' + S.grafts + '）');
   if (w.tide === 'high') log('提示：涨潮封锁最右一列，本波不可在该列种植。');
   if (w.tide === 'frost') log('提示：霜雾使普通植物攻速 −35%，嫁接体免疫。');
   if (w.tide === 'surge') log('提示：每 18 秒随机一行涌浪；巨像护盾需两种不同嫁接特性同时命中。');
@@ -389,30 +455,60 @@ function startWave(n) {
 }
 
 function endWave() {
-  const bonus = 20 + S.wave * 2;
+  const bonus = 25 + S.wave * 4;
   S.meta.coins += bonus;
+  S.shards += 1 + Math.floor(S.wave / 3);
   if (S.wave >= S.meta.bestWave) S.meta.bestWave = S.wave;
   if (S.wave === 5 && !S.meta.free5) { S.meta.free5 = true; S.meta.diamonds += 10; log('首次通过第 5 波，获得 10 钻石'); }
   if (S.wave === 10 && !S.meta.free10) { S.meta.free10 = true; S.meta.diamonds += 10; log('首次通过第 10 波，获得 10 钻石'); }
+  let extra = '金币 +' + bonus + '，星辉 +' + (1 + Math.floor(S.wave / 3));
+  if (S.waveDamage === 0) {
+    S.noHitStreak++;
+    const nh = 30 + S.wave * 5;
+    S.meta.coins += nh; S.shards += 2;
+    S.meta.noHitWaves = (S.meta.noHitWaves || 0) + 1;
+    extra += '｜无伤奖励 +' + nh + ' 金币 +2 星辉（连胜 ' + S.noHitStreak + '）';
+    log('无伤通过第 ' + S.wave + ' 波！额外获得 ' + nh + ' 金币与 2 星辉');
+  } else S.noHitStreak = 0;
   saveMeta();
   Sound.play('waveClear');
-  if (S.wave >= 10) {
-    showEnd(true);
-    return;
-  }
+  if (S.wave >= 10) { showEnd(true); return; }
   S.phase = 'intermission';
   S.interTimer = 12;
   $('btn-wave').disabled = false;
   $('btn-wave').textContent = '开始第 ' + (S.wave + 1) + ' 波';
-  log('第 ' + S.wave + ' 波清场，金币 +' + bonus + '。休整 12 秒。');
-  if (S.treasures.length < 4) {
-    const pool = TREASURES.filter(t => !S.treasures.some(x => x.id === t.id));
-    const picks = [];
-    while (picks.length < 3 && pool.length) picks.push(pool.splice(Math.floor(Math.random()*pool.length), 1)[0]);
-    S.treasureChoices = picks;
+  log('第 ' + S.wave + ' 波清场：' + extra + '。休整 12 秒。');
+  if (S.wave % 3 === 0 || S.noHitStreak >= 3) {
+    showChest(S.wave % 3 === 0 ? (S.wave >= 6 ? '史诗' : '稀有') : '稀有');
+  } else if (S.treasures.length < 4) {
     showTreasures();
   }
   renderUI();
+}
+
+function showChest(quality) {
+  const mult = quality === '史诗' ? 2 : 1;
+  S.chestChoices = [
+    { name:'金币袋', desc:'+' + (70 * mult) + ' 金币，+' + (2 * mult) + ' 星辉', apply:() => { S.meta.coins += 70 * mult; S.shards += 2 * mult; } },
+    { name:'月辉宝珠', desc:'+' + (3 * mult) + ' 星辉，全场植物 +1 级', apply:() => { S.shards += 3 * mult; S.plants.forEach(p => { if (p.lv < 5) gainPlantXp(p, 999); }); } },
+    { name:'潮汐秘匣', desc:'+' + (quality === '史诗' ? 3 : 1) + ' 钻石，+' + (40 * mult) + ' 金币', apply:() => { S.meta.diamonds += (quality === '史诗' ? 3 : 1); S.meta.coins += 40 * mult; } }
+  ];
+  $('chest-title').textContent = '开启' + quality + '宝箱 · 三选一';
+  $('chest-choices').innerHTML = S.chestChoices.map((c, i) =>
+    '<button class="choice" data-ci="' + i + '"><div class="cn">' + c.name + '</div><div class="cd">' + c.desc + '</div></button>'
+  ).join('');
+  $('chest-choices').querySelectorAll('[data-ci]').forEach(b => b.onclick = () => {
+    const c = S.chestChoices[+b.dataset.ci];
+    c.apply(); saveMeta();
+    Sound.play('chest');
+    burst(400, 260, '#f0cf5a', 28);
+    log('开启' + quality + '宝箱：' + c.name);
+    $('ov-chest').hidden = true;
+    if (S.treasures.length < 4) showTreasures();
+    renderUI();
+  });
+  Sound.play('chest');
+  $('ov-chest').hidden = false;
 }
 
 function showTreasures() {
@@ -482,6 +578,7 @@ function damagePlant(p, amount, enemy) {
   }
   p.hp -= dmg;
   p.flash = 0.16;
+  p.squash = 1;
   const def = PLANTS[p.type];
   if (enemy && def.thorns) damageEnemy(enemy, def.thorns, ['护壁'], false);
   if (p.hp <= 0) {
@@ -491,13 +588,15 @@ function damagePlant(p, amount, enemy) {
   }
 }
 
-function damageEnemy(e, dmg, tags, graftTag) {
+function damageEnemy(e, dmg, tags, graftTag, source) {
   if (e.hp <= 0) return;
   const bypass = tags && tags.some(t => ARMOR_BYPASS.includes(t));
   const def = ENEMIES[e.type];
-  const final = bypass ? dmg : dmg * (1 - (def.armor || 0));
+  const armor = (def.armor || 0) + (e.affix === 'armor' && !bypass ? 0.3 : 0);
+  const final = bypass ? dmg : dmg * (1 - armor);
   e.hp -= final;
   e.flash = 0.12;
+  e.stagger = 0.18;
   Sound.play(tags && tags.includes('冰缓') ? 'slow' : 'hit');
   floatText(e.x, e.y - 22, String(Math.round(final)), bypass ? '#2a9d8f' : '#1f3430');
   if (e.boss && e.shieldUp && graftTag) {
@@ -505,21 +604,70 @@ function damageEnemy(e, dmg, tags, graftTag) {
     const recent = Object.keys(e.tagHits).filter(k => S.time - e.tagHits[k] < 1.5);
     if (recent.length >= 2) {
       e.shieldUp = false;
+      S.shake = 8;
       Sound.play('shield');
       burst(e.x, e.y, '#5fd0dc', 24);
       floatText(e.x, e.y - 45, '护盾破碎！', '#d96452');
       log('两种不同嫁接特性同时命中，潮汐巨像护盾破碎！');
     }
   }
+  if (e.affix === 'spike' && source && source.hp > 0) damagePlant(source, 6, null);
+  if (source && source.lv) gainPlantXp(source, Math.max(2, Math.round(final / 6)));
   if (e.hp <= 0) {
-    burst(e.x, e.y, e.boss ? '#d9922c' : '#7fb3a8', e.boss ? 30 : 10);
-    S.meta.coins += def.coin;
-    saveMeta();
-    const idx = S.enemies.indexOf(e);
-    if (idx >= 0) S.enemies.splice(idx, 1);
-    Sound.play('enemyDie');
-    if (e.boss) log('潮汐巨像被击溃！');
+    killEnemy(e);
   }
+}
+
+function spawnDrop(x, y, type, val) {
+  S.drops.push({ x, y, type, val, vy:rand(-55,-25), vx:rand(-18,18), life:3.2, age:0 });
+}
+
+function killEnemy(e) {
+  const def = ENEMIES[e.type];
+  S.corpses.push({ x:e.x, y:e.y, type:e.type, angle:0, life:1.2, affix:e.affix });
+  burst(e.x, e.y, e.boss ? '#d9922c' : '#7fb3a8', e.boss ? 30 : 10);
+  S.meta.coins += def.coin;
+  spawnDrop(e.x, e.y, 'coin', Math.max(3, Math.round(def.coin * 0.6)));
+  if (Math.random() < 0.55 || e.boss) spawnDrop(e.x + 8, e.y - 6, 'dew', e.boss ? 60 : 12);
+  if (e.affix || e.boss || Math.random() < 0.18) spawnDrop(e.x - 8, e.y + 4, 'shard', e.boss ? 6 : 1);
+  if (e.affix === 'split' && !e.boss) {
+    for (let k = 0; k < 2; k++) {
+      const child = { id:S.uid++, type:'salt', r:e.r, targetR:e.r, y:cy(e.r), x:e.x + k * 16,
+        hp:Math.round(40 * (1 + 0.22 * (S.wave - 1))), maxHp:Math.round(40 * (1 + 0.22 * (S.wave - 1))),
+        slow:0, slowTimer:0, freeze:0, atkCd:0.5, flash:0, step:rand(0,6), switched:true,
+        affix:null, lv:S.wave, phase:0, bite:0, stagger:0,
+        dmg:ENEMIES.salt.dmg * (1 + 0.12 * (S.wave - 1)),
+        speed:ENEMIES.salt.speed * (1 + 0.03 * (S.wave - 1)) };
+      S.enemies.push(child);
+    }
+  }
+  const idx = S.enemies.indexOf(e);
+  if (idx >= 0) S.enemies.splice(idx, 1);
+  Sound.play('enemyDie');
+  if (e.boss) { S.shake = 14; log('潮汐巨像被击溃！'); }
+  saveMeta();
+}
+
+function collectDrops(dt) {
+  for (let i = S.drops.length - 1; i >= 0; i--) {
+    const d = S.drops[i];
+    d.age += dt;
+    d.x += d.vx * dt; d.y += d.vy * dt; d.vy += 130 * dt;
+    if (d.y > BY + ROWS * CH - 8) { d.y = BY + ROWS * CH - 8; d.vy = 0; d.vx = 0; }
+    if (d.age > 2.8) collectDrop(d);
+  }
+}
+function collectDrop(d) {
+  const i = S.drops.indexOf(d);
+  if (i < 0) return;
+  S.drops.splice(i, 1);
+  if (d.type === 'coin') S.meta.coins += d.val;
+  else if (d.type === 'dew') S.dew += d.val;
+  else if (d.type === 'shard') S.shards += d.val;
+  floatText(d.x, d.y - 10, '+' + d.val + (d.type === 'coin' ? ' 金币' : d.type === 'dew' ? ' 露水' : ' 星辉'),
+    d.type === 'coin' ? '#d9922c' : d.type === 'dew' ? '#2a9d8f' : '#7a63c9');
+  Sound.play('pickup');
+  saveMeta();
 }
 
 function fireBullet(p, dmg, tags, graftTag, extra) {
@@ -533,7 +681,7 @@ function fireBullet(p, dmg, tags, graftTag, extra) {
     slow:tags.includes('冰缓') ? (res === '冰缓' ? 0.55 : 0.3) : 0,
     freeze:(res === '冰缓' ? 0.8 : 0),
     color:TAG_COLOR[graftTag || PLANTS[p.type].tag],
-    life:2.5
+    owner:p, life:2.5
   };
   if (extra) Object.assign(b, extra);
   S.bullets.push(b);
@@ -543,12 +691,11 @@ function fireBullet(p, dmg, tags, graftTag, extra) {
 
 function shootDamage(p) {
   const def = PLANTS[p.type];
-  if (def.dmg) return def.dmg;
-  if (p.graftTag && ['冰缓','溅射','增幅','牵引','连射'].includes(p.graftTag)) return 12;
-  return 0;
+  const base = def.dmg || (p.graftTag && ['冰缓','溅射','增幅','牵引','连射'].includes(p.graftTag) ? 12 : 0);
+  return base ? Math.round(base * (1 + 0.25 * ((p.lv || 1) - 1))) : 0;
 }
 function shootRate(p) {
-  return PLANTS[p.type].rate || 1.15;
+  return (PLANTS[p.type].rate || 1.15) / (1 + 0.08 * ((p.lv || 1) - 1));
 }
 
 function updatePlants(dt) {
@@ -556,6 +703,10 @@ function updatePlants(dt) {
     p.age += dt;
     p.recoil = Math.max(0, p.recoil - dt * 40);
     p.flash = Math.max(0, p.flash - dt);
+    p.levelGlow = Math.max(0, (p.levelGlow || 0) - dt);
+    p.squash = Math.max(0, (p.squash || 0) - dt * 4);
+    p.blink -= dt;
+    if (p.blink < -0.12) p.blink = rand(2.2, 5.5);
     const res = resonanceOf(p);
     const tags = traitsOf(p);
     if (res === '护壁' && p.maxShield > 0) p.shield = Math.min(p.maxShield, p.shield + 8 * dt);
@@ -566,6 +717,8 @@ function updatePlants(dt) {
     }
     if (S.tide.frost && !isGraft(p)) rate *= 0.65;
     if (S.moonleaf && isGraft(p)) rate *= 1.15;
+    if (S.hp === 1) rate *= 1.35;
+    p.charge = clamp(1 - p.shootCd / Math.max(0.2, shootRate(p)), 0, 1);
 
     const dmg = shootDamage(p);
     if (dmg > 0) {
@@ -580,7 +733,7 @@ function updatePlants(dt) {
     if (tags.includes('产出')) {
       p.prodCd -= dt;
       if (p.prodCd <= 0) {
-        const amt = Math.round((res === '产出' ? 30 : 22) * (S.greedy ? 1.25 : 1));
+        const amt = Math.round((res === '产出' ? 30 : 22) * (1 + 0.18 * ((p.lv || 1) - 1)) * (S.greedy ? 1.25 : 1));
         S.dew += amt;
         Sound.play('dew');
         floatText(cx(p.c), cy(p.r) - 18, '+' + amt + ' 露水', '#2a9d8f');
@@ -598,7 +751,7 @@ function updatePlants(dt) {
           const steps = res === '牵引' ? 2 : 1;
           front.x = Math.max(BX + 20, front.x - steps * CW * 0.72);
           burst(front.x, front.y, '#89bf62', 6);
-          if (res === '牵引') damageEnemy(front, 20, tags, p.graftTag);
+          if (res === '牵引') damageEnemy(front, 20, tags, p.graftTag, p);
           p.pullCd = 6;
         }
       }
@@ -612,9 +765,10 @@ function updatePlants(dt) {
         const span = res === '爆裂' ? 2 : 1;
         S.enemies.slice().forEach(e => {
           if (Math.abs(e.r - p.r) <= span && Math.abs(e.x - cx(p.c)) <= (span + 0.6) * CW) {
-            damageEnemy(e, dmg, tags, p.graftTag);
+            damageEnemy(e, dmg, tags, p.graftTag, p);
           }
         });
+        S.shake = 6;
         Sound.play('explode');
         burst(cx(p.c), cy(p.r), '#e37761', 26);
         floatText(cx(p.c), cy(p.r) - 25, '爆裂', '#d96452');
@@ -640,11 +794,11 @@ function updateBullets(dt) {
           e.slowTimer = S.icebox ? 3.5 : 2;
           if (b.freeze > 0) e.freeze = b.freeze;
         }
-        damageEnemy(e, b.dmg, b.tags, b.graftTag);
+        damageEnemy(e, b.dmg, b.tags, b.graftTag, b.owner);
         if (b.splash > 0) {
           S.enemies.slice().forEach(o => {
             if (o !== e && o.hp > 0 && Math.abs(o.r - e.r) <= b.splashRange && Math.abs(o.x - e.x) < CW * (b.splashRange + 0.4)) {
-              damageEnemy(o, b.splash, b.tags, b.graftTag);
+              damageEnemy(o, b.splash, b.tags, b.graftTag, b.owner);
             }
           });
           burst(e.x, e.y, b.color, 8);
@@ -665,11 +819,21 @@ function spawnEnemy(type, r) {
     const max = Math.max(...counts);
     if (max > 0) row = counts.indexOf(max);
   }
+  const elv = Math.max(1, S.wave);
+  const hp = Math.round(def.hp * (1 + 0.20 * (elv - 1)));
+  const pool = AFFIXES.filter(a => elv >= a.wave);
+  const affix = (!def.boss && pool.length && Math.random() < Math.min(0.55, 0.12 + elv * 0.045))
+    ? pool[Math.floor(Math.random() * pool.length)] : null;
+  if (affix) { Sound.play('elite'); log('精英出现：' + def.name + '「' + affix.name + '」'); }
+  if (def.boss) Sound.play('roar');
   S.enemies.push({
     id:S.uid++, type, r:row, targetR:row, y:cy(row), x:W - 40 + rand(0, 26),
-    hp:def.hp, maxHp:def.hp, slow:0, slowTimer:0, freeze:0,
+    hp, maxHp:hp, lv:elv, affix:affix ? affix.id : null,
+    dmg:def.dmg * (1 + 0.12 * (elv - 1)),
+    speed:def.speed * (1 + 0.03 * (elv - 1)) * (affix && affix.id === 'swift' ? 1.3 : 1),
+    slow:0, slowTimer:0, freeze:0, stagger:0, bite:0,
     atkCd:0.4, flash:0, step:S.uid * 0.7, switched:false,
-    shieldUp:!!def.boss, tagHits:{}
+    shieldUp:!!def.boss, tagHits:{}, phase:0
   });
 }
 
@@ -677,10 +841,29 @@ function updateEnemies(dt) {
   for (const e of S.enemies.slice()) {
     const def = ENEMIES[e.type];
     e.flash = Math.max(0, e.flash - dt);
+    e.stagger = Math.max(0, (e.stagger || 0) - dt);
+    e.bite = Math.max(0, (e.bite || 0) - dt * 3);
     if (e.slowTimer > 0) { e.slowTimer -= dt; if (e.slowTimer <= 0) e.slow = 0; }
+    if (e.affix === 'regen') e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.02 * dt);
     if (e.freeze > 0) { e.freeze -= dt; continue; }
 
-    let speed = def.speed * (1 - e.slow) * (S.tide.surgeRow === e.r && S.tide.surgeTimer > 0 ? 1.2 : 1);
+    if (def.boss) {
+      const ratio = e.hp / e.maxHp;
+      const nextPhase = ratio < 0.35 ? 2 : ratio < 0.7 ? 1 : 0;
+      if (nextPhase > e.phase) {
+        e.phase = nextPhase;
+        S.shake = 9;
+        Sound.play('roar');
+        for (let k = 0; k < 3; k++) spawnEnemy('salt', (e.r + k + 1) % ROWS);
+        burst(e.x, e.y, '#d96452', 18);
+        floatText(e.x, e.y - 50, '狂暴阶段 ' + (e.phase + 1), '#d96452');
+        log('潮汐巨像进入第 ' + (e.phase + 1) + ' 阶段，召唤盐粒怪！');
+      }
+    }
+
+    let speed = (e.speed || def.speed) * (1 - e.slow) * (1 + (e.phase || 0) * 0.22)
+      * (e.stagger > 0 ? 0.3 : 1)
+      * (S.tide.surgeRow === e.r && S.tide.surgeTimer > 0 ? 1.2 : 1);
 
     if (def.switch && !e.switched && e.x < BX + COLS * CW - 3 * CW) {
       e.switched = true;
@@ -704,7 +887,8 @@ function updateEnemies(dt) {
       e.atkCd -= dt;
       if (e.atkCd <= 0) {
         const mult = def.preferGraft && isGraft(blocker.p) ? 1.6 : 1;
-        damagePlant(blocker.p, def.dmg * mult, e);
+        damagePlant(blocker.p, (e.dmg || def.dmg) * mult, e);
+        e.bite = 1;
         e.atkCd = def.rate;
       }
     } else {
@@ -714,6 +898,8 @@ function updateEnemies(dt) {
 
     if (e.x <= BX - 10) {
       S.hp--;
+      S.waveDamage++;
+      S.shake = 7;
       Sound.play('damage');
       floatText(62, cy(2), '-1 生命', '#d96452');
       burst(76, cy(e.r), '#d96452', 12);
@@ -769,9 +955,16 @@ function update(dt) {
   S.time += dt;
   const autoDew = Math.max(3, 5 - (S.deeproot ? 2 : 0));
   if (S.phase === 'playing' || S.phase === 'intermission') S.dew += autoDew * dt;
+  S.shake = Math.max(0, S.shake - dt * 28);
   updatePlants(dt);
   updateBullets(dt);
   updateEnemies(dt);
+  collectDrops(dt);
+  for (let i = S.corpses.length - 1; i >= 0; i--) {
+    S.corpses[i].life -= dt;
+    S.corpses[i].angle = Math.min(1.3, S.corpses[i].angle + dt * 4);
+    if (S.corpses[i].life <= 0) S.corpses.splice(i, 1);
+  }
   if (S.phase === 'playing' || S.phase === 'intermission') updateWaves(dt);
   for (let i = S.particles.length - 1; i >= 0; i--) {
     const q = S.particles[i];
@@ -807,6 +1000,18 @@ function drawBackground() {
   }
   for (let r = 0; r <= ROWS; r++) {
     ctx.beginPath(); ctx.moveTo(BX, BY + r * CH); ctx.lineTo(BX + COLS * CW, BY + r * CH); ctx.stroke();
+  }
+  for (let i = 0; i < 14; i++) {
+    const px = BX + COLS * CW + 6 + ((i * 37 + S.time * (8 + i % 4) * 3) % 110);
+    const py = (BY + 380 - ((i * 53 + S.time * (14 + i % 3) * 4) % 420));
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath(); ctx.arc(px, py, 2 + (i % 3), 0, Math.PI * 2); ctx.fill();
+  }
+  for (let i = 0; i < 10; i++) {
+    const mx = BX + ((i * 97 + S.time * 9) % (COLS * CW));
+    const my = BY + ((i * 71 + Math.sin(S.time + i) * 18 + 420) % (ROWS * CH));
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath(); ctx.arc(mx, my, 1.6, 0, Math.PI * 2); ctx.fill();
   }
   ctx.fillStyle = '#eaf3f0';
   ctx.fillRect(0, BY, BX - 6, ROWS * CH);
@@ -894,102 +1099,211 @@ function drawBackground() {
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'left';
   const tips = S.treasures.map(t => '【' + t.name + '】').join(' ');
-  ctx.fillText(tips || '提示：种植相邻两株 → 按 G 嫁接 → 每波 2 个接穗', 16, BY + ROWS * CH + 26);
+  ctx.fillText(tips || '点击击杀掉落的金币/露水/星辉可立即拾取 · 植物击杀会自动升级', 16, BY + ROWS * CH + 26);
+  if (S.hp === 1 && (S.phase === 'playing' || S.phase === 'intermission')) {
+    ctx.fillStyle = '#d96452';
+    ctx.textAlign = 'right';
+    ctx.fillText('月辉庇护：全军攻速 +35%', W - 16, BY + ROWS * CH + 26);
+    ctx.textAlign = 'left';
+  }
   if (S.phase === 'intermission') {
     ctx.fillStyle = '#1f9c8f';
     ctx.fillText('休整期 ' + Math.ceil(S.interTimer) + 's：可免费铲除 1 株并布阵，随后开始下一波', 16, BY + ROWS * CH + 44);
   }
 }
 
+function drawFace(ox, oy, blink, mouthOpen, angry) {
+  const ey = oy - 2;
+  if (blink) {
+    ctx.strokeStyle = '#203a34'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(ox - 7, ey); ctx.lineTo(ox - 2, ey);
+    ctx.moveTo(ox + 2, ey); ctx.lineTo(ox + 7, ey); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#203a34';
+    ctx.beginPath(); ctx.arc(ox - 4.5, ey, 2.6, 0, Math.PI * 2); ctx.arc(ox + 4.5, ey, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(ox - 5.2, ey - 0.9, 1, 0, Math.PI * 2); ctx.arc(ox + 3.8, ey - 0.9, 1, 0, Math.PI * 2); ctx.fill();
+  }
+  if (angry) {
+    ctx.strokeStyle = '#203a34'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(ox - 9, ey - 6); ctx.lineTo(ox - 2, ey - 4);
+    ctx.moveTo(ox + 9, ey - 6); ctx.lineTo(ox + 2, ey - 4); ctx.stroke();
+  }
+  if (mouthOpen > 0.15) {
+    ctx.fillStyle = '#4a2c28';
+    ctx.beginPath(); ctx.ellipse(ox, oy + 7, 3 + mouthOpen * 2, 2 + mouthOpen * 3, 0, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.strokeStyle = '#203a34'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.arc(ox, oy + 4, 4, 0.15, Math.PI - 0.15); ctx.stroke();
+  }
+}
+
 function drawPlant(p) {
-  const x = cx(p.c) - p.recoil, y = cy(p.r) + Math.sin(S.time * 3 + p.r + p.c) * 2.5;
   const def = PLANTS[p.type];
+  const lv = p.lv || 1;
+  const sway = Math.sin(S.time * 2.6 + p.r * 0.8 + p.c) * 2.5;
+  const bob = Math.sin(S.time * 3.4 + p.c) * 2;
+  const x = cx(p.c) - p.recoil + sway * 0.4;
+  const y = cy(p.r) + bob;
+  const grow = clamp(0.62 + (p.age || 3) / 3 * 0.38, 0.62, 1) * (1 + 0.055 * (lv - 1));
+  const charge = (p.charge || 0) > 0.72 ? 1 + (p.charge - 0.72) * 0.45 : 1;
+  const squash = 1 - (p.squash || 0) * 0.14;
+  const col = p.flash > 0 ? '#ffffff' : def.color;
+
   ctx.save();
   ctx.translate(x, y);
-  const grow = clamp(0.62 + (p.age || 3) / 3 * 0.38, 0.62, 1);
-  ctx.scale(grow, grow);
-  ctx.fillStyle = 'rgba(30, 70, 55, 0.10)';
-  ctx.beginPath(); ctx.ellipse(0, 24, 22, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(30, 70, 55, 0.12)';
+  ctx.beginPath(); ctx.ellipse(0, 25, 22 * grow, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.scale(grow * charge * squash, grow / charge * squash);
 
-  ctx.strokeStyle = '#3f7d5c';
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(0, 22); ctx.quadraticCurveTo(-4, 6, 0, -2); ctx.stroke();
+  const leafWave = Math.sin(S.time * 4 + p.c) * 3;
+  ctx.strokeStyle = '#3f7d5c'; ctx.lineWidth = 3.2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, 24); ctx.quadraticCurveTo(-5, 10, 0, -2); ctx.stroke();
+  ctx.fillStyle = '#5aa66f';
+  ctx.beginPath(); ctx.ellipse(-11, 13, 9, 4.5, -0.5 + leafWave * 0.03, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(11, 15, 9, 4.5, 0.5 - leafWave * 0.03, 0, Math.PI * 2); ctx.fill();
+  for (let i = 0; i < lv - 1; i++) {
+    const a = -0.9 + i * 0.45;
+    ctx.fillStyle = '#73bb7f';
+    ctx.beginPath(); ctx.ellipse(-14 + i * 4, 6 - i * 3, 6, 3, a, 0, Math.PI * 2); ctx.fill();
+  }
 
-  ctx.fillStyle = p.flash > 0 ? '#ffffff' : def.color;
+  ctx.fillStyle = col;
   ctx.strokeStyle = 'rgba(30,60,50,0.45)';
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.3;
+  const mouth = charge > 1 ? 0.7 : 0;
   switch (p.type) {
-    case 'dew':
-      ctx.beginPath(); ctx.ellipse(0, 0, 17, 15, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#dff7ea'; ctx.beginPath(); ctx.arc(-5, -4, 5, 0, Math.PI * 2); ctx.fill();
+    case 'dew': {
+      ctx.beginPath(); ctx.ellipse(-2, -2, 17, 16, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#b7ecd0';
+      ctx.beginPath(); ctx.ellipse(-12, -12, 7, 4, -0.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#8bd8f5';
+      const drip = Math.sin(S.time * 3 + p.c) * 2;
+      ctx.beginPath(); ctx.moveTo(2, -22 + drip); ctx.quadraticCurveTo(8, -14 + drip, 2, -12 + drip);
+      ctx.quadraticCurveTo(-4, -14 + drip, 2, -22 + drip); ctx.fill();
+      drawFace(-2, -3, p.blink < 0, mouth, false);
       break;
-    case 'bean':
-      ctx.beginPath(); ctx.arc(-4, 0, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillRect(6, -5, 16, 9);
-      ctx.beginPath(); ctx.arc(22, -0.5, 5, 0, Math.PI * 2); ctx.fill();
+    }
+    case 'bean': {
+      ctx.beginPath(); ctx.arc(-4, -3, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.roundRect(5, -10, 17, 13, 5); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(23, -3.5, 6 + (charge - 1) * 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#2c5b46';
+      ctx.beginPath(); ctx.arc(25, -3.5, 2.4, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#3f7d5c'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(-14, 4); ctx.quadraticCurveTo(-24, -2 + leafWave, -22, -10 + leafWave); ctx.stroke();
+      drawFace(-5, -5, p.blink < 0, mouth, false);
       break;
-    case 'frost':
-      for (const [ox, oy, rr] of [[-9,3,10],[7,4,10],[-1,-9,11]]) {
+    }
+    case 'frost': {
+      for (const [ox, oy, rr] of [[-11,2,10],[9,3,10],[-1,-10,12]]) {
         ctx.beginPath(); ctx.arc(ox, oy, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
-      break;
-    case 'stone':
-      ctx.beginPath(); ctx.moveTo(-20, 16); ctx.lineTo(-17, -8); ctx.lineTo(0, -20); ctx.lineTo(17, -8); ctx.lineTo(20, 16); ctx.closePath();
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#f6dfba'; ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
-      break;
-    case 'thorn':
-      for (let i = 0; i < 8; i++) {
-        const a = i * Math.PI / 4;
-        ctx.beginPath(); ctx.moveTo(Math.cos(a)*10, Math.sin(a)*10); ctx.lineTo(Math.cos(a)*21, Math.sin(a)*21);
-        ctx.lineWidth = 3; ctx.stroke();
+      ctx.strokeStyle = '#e6fbff'; ctx.lineWidth = 1.2;
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3 + S.time * 0.4;
+        ctx.beginPath(); ctx.moveTo(-1, -10); ctx.lineTo(-1 + Math.cos(a) * 15, -10 + Math.sin(a) * 15); ctx.stroke();
       }
-      ctx.fillStyle = def.color; ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.fill();
+      drawFace(-1, -9, p.blink < 0, mouth, false);
       break;
-    case 'lamp':
-      ctx.fillRect(-9, -12, 18, 26);
-      ctx.fillStyle = '#fff3bd'; ctx.beginPath(); ctx.arc(0, -1, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = def.color; ctx.beginPath(); ctx.arc(0, -1, 13 + Math.sin(S.time*4)*2, 0, Math.PI * 2); ctx.stroke();
+    }
+    case 'stone': {
+      ctx.beginPath(); ctx.moveTo(-21, 16); ctx.lineTo(-18, -10); ctx.lineTo(0, -22); ctx.lineTo(18, -10); ctx.lineTo(21, 16); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f6dfba';
+      ctx.beginPath(); ctx.moveTo(-13, 12); ctx.lineTo(0, -2); ctx.lineTo(13, 12); ctx.closePath(); ctx.fill();
+      if (lv >= 3) { ctx.strokeStyle = '#8b6b45'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-10, -12); ctx.lineTo(-4, -4); ctx.lineTo(-8, 2); ctx.stroke(); }
+      drawFace(0, 4, p.blink < 0, mouth, true);
       break;
-    case 'bomb':
-      ctx.beginPath(); ctx.arc(0, 2, 15, Math.PI, 0); ctx.lineTo(15, 14); ctx.lineTo(-15, 14); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#f7e5d8'; ctx.beginPath(); ctx.ellipse(0, 14, 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    case 'thorn': {
+      ctx.save(); ctx.rotate(S.time * 0.6);
+      ctx.strokeStyle = '#8c529a'; ctx.lineWidth = 3.5;
+      for (let i = 0; i < 10; i++) {
+        const a = i * Math.PI / 5;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a) * 12, Math.sin(a) * 12); ctx.lineTo(Math.cos(a) * 23, Math.sin(a) * 23); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, -2, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      drawFace(0, -3, p.blink < 0, mouth, true);
       break;
-    case 'vine':
-      ctx.strokeStyle = def.color; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.arc(0, 0, 13, -0.5, Math.PI * 1.4); ctx.stroke();
-      ctx.fillStyle = '#d7efc6'; ctx.beginPath(); ctx.arc(10, -8, 5, 0, Math.PI * 2); ctx.fill();
+    }
+    case 'lamp': {
+      ctx.fillStyle = '#b58f38'; ctx.fillRect(-10, -14, 20, 30);
+      const glow = 8 + Math.sin(S.time * 4) * 1.5;
+      ctx.fillStyle = '#fff3bd'; ctx.beginPath(); ctx.arc(0, -2, glow, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#e8c84f'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(0, -2, 14 + Math.sin(S.time * 4) * 2, 0, Math.PI * 2); ctx.stroke();
+      drawFace(0, -3, p.blink < 0, mouth, false);
       break;
+    }
+    case 'bomb': {
+      const puff = 1 + (charge - 1) * 0.5;
+      ctx.fillStyle = '#f7e5d8'; ctx.beginPath(); ctx.ellipse(0, 12, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.ellipse(0, 2, 16 * puff, 14 * puff, 0, Math.PI, 0); ctx.lineTo(16 * puff, 12); ctx.lineTo(-16 * puff, 12); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff3e6';
+      ctx.beginPath(); ctx.arc(-7, -7, 3, 0, Math.PI * 2); ctx.arc(6, -9, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#8a4e3f'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(0, -12); ctx.quadraticCurveTo(3, -20, 7, -18 + Math.sin(S.time * 9) * 1.5); ctx.stroke();
+      drawFace(0, 3, p.blink < 0, mouth, true);
+      break;
+    }
+    case 'vine': {
+      ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(0, -2, 13, -0.5 + leafWave * 0.04, Math.PI * 1.5); ctx.stroke();
+      ctx.fillStyle = '#d7efc6';
+      ctx.beginPath(); ctx.arc(16 + Math.sin(S.time * 3) * 2, -10, 6, 0, Math.PI * 2); ctx.fill();
+      drawFace(-2, -3, p.blink < 0, mouth, false);
+      break;
+    }
+  }
+
+  if (lv >= 4) {
+    ctx.fillStyle = '#f0cf5a'; ctx.strokeStyle = '#b88b2c'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(-8, -25); ctx.lineTo(-5, -32); ctx.lineTo(0, -27); ctx.lineTo(5, -32); ctx.lineTo(8, -25); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  }
+  if (lv >= 5) {
+    ctx.strokeStyle = '#f0cf5a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, -4, 29, S.time * 1.2, S.time * 1.2 + Math.PI * 1.3); ctx.stroke();
   }
   if (p.shield > 0) {
     ctx.strokeStyle = '#d6a259'; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(0, 0, 25, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -2, 26, 0, Math.PI * 2); ctx.stroke();
   }
   if (resonanceOf(p)) {
     ctx.strokeStyle = TAG_COLOR[resonanceOf(p)]; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, 28, 0.3, Math.PI * 1.7); ctx.stroke();
-  }
-  if (p.graftTag) {
-    ctx.fillStyle = TAG_COLOR[p.graftTag];
-    ctx.beginPath(); ctx.arc(20, -18, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.font = '600 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(p.graftTag[0], 20, -18);
+    ctx.beginPath(); ctx.arc(0, -2, 29, 0.3, Math.PI * 1.7); ctx.stroke();
   }
   if (p.saltWard) {
     ctx.strokeStyle = '#d9922c'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -2, 32, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (p.levelGlow > 0) {
+    ctx.globalAlpha = p.levelGlow * 0.8;
+    ctx.strokeStyle = '#f0cf5a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, -2, 22 + (1 - p.levelGlow) * 30, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  if (p.graftTag) {
+    ctx.fillStyle = TAG_COLOR[p.graftTag];
+    ctx.beginPath(); ctx.arc(22, -20, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = '600 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.graftTag[0], 22, -20);
   }
   ctx.restore();
-  if ((p.age || 3) < 3) {
-    ctx.fillStyle = '#54746d';
-    ctx.font = '11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('生长 ' + Math.ceil(3 - p.age) + 's', cx(p.c), cy(p.r) - 31);
-  }
 
+  ctx.fillStyle = '#b88b2c';
+  ctx.font = '600 10px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('Lv.' + lv, cx(p.c) - 30, cy(p.r) + 30);
+  if ((p.age || 3) < 3) {
+    ctx.fillStyle = '#54746d'; ctx.textAlign = 'center';
+    ctx.fillText('生长 ' + Math.ceil(3 - p.age) + 's', cx(p.c), cy(p.r) - 33);
+  }
   if (p.hp < p.maxHp || p.shield > 0) {
-    const bw = 46, bx = cx(p.c) - bw / 2, by = cy(p.r) - 32;
+    const bw = 46, bx = cx(p.c) - bw / 2, by = cy(p.r) - 34;
     ctx.fillStyle = '#dce6e2'; ctx.fillRect(bx, by, bw, 4);
     ctx.fillStyle = '#3fa37d'; ctx.fillRect(bx, by, bw * clamp(p.hp / p.maxHp, 0, 1), 4);
     if (p.maxShield > 0) {
@@ -999,63 +1313,173 @@ function drawPlant(p) {
   }
 }
 
-function drawEnemy(e) {
-  const def = ENEMIES[e.type];
-  const bounce = e.freeze > 0 ? 0 : Math.abs(Math.sin(e.step)) * 3;
-  const y = e.y - bounce;
-  ctx.save();
-  ctx.translate(e.x, y);
-  ctx.fillStyle = 'rgba(25, 55, 45, 0.12)';
-  ctx.beginPath(); ctx.ellipse(0, 24, e.boss ? 34 : 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+function drawEnemyBody(type, fill, e, bite) {
+  const step = e.step || 0;
+  const arm = Math.sin(step) * 6;
+  const leg = Math.sin(step) * 6;
+  ctx.strokeStyle = '#4d5d58'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-6, 12); ctx.lineTo(-9 + leg, 24); ctx.moveTo(6, 12); ctx.lineTo(9 - leg, 24); ctx.stroke();
 
-  const leg = Math.sin(e.step) * 5;
-  ctx.strokeStyle = '#4d5d58'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(-6, 14); ctx.lineTo(-9 + leg, 24); ctx.moveTo(6, 14); ctx.lineTo(9 - leg, 24); ctx.stroke();
+  const eyes = (ox, oy, angry, glow) => {
+    ctx.fillStyle = glow || '#203a34';
+    ctx.beginPath(); ctx.arc(ox - 5, oy, 2.8, 0, Math.PI * 2); ctx.arc(ox + 5, oy, 2.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(ox - 5.6, oy - 0.9, 1, 0, Math.PI * 2); ctx.arc(ox + 4.4, oy - 0.9, 1, 0, Math.PI * 2); ctx.fill();
+    if (angry) {
+      ctx.strokeStyle = '#203a34'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(ox - 10, oy - 6); ctx.lineTo(ox - 2, oy - 4);
+      ctx.moveTo(ox + 10, oy - 6); ctx.lineTo(ox + 2, oy - 4); ctx.stroke();
+    }
+  };
+  const mouth = (ox, oy) => {
+    if (bite > 0.1) {
+      ctx.fillStyle = '#402324';
+      ctx.beginPath(); ctx.ellipse(ox, oy, 5, 3 + bite * 2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.moveTo(ox - 3, oy - 2); ctx.lineTo(ox - 1, oy + 1); ctx.lineTo(ox + 1, oy - 2);
+      ctx.moveTo(ox + 1, oy - 2); ctx.lineTo(ox + 3, oy + 1); ctx.lineTo(ox + 5, oy - 2); ctx.fill();
+    } else {
+      ctx.strokeStyle = '#3a2e2a'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(ox - 5, oy); ctx.quadraticCurveTo(ox, oy + 3, ox + 5, oy); ctx.stroke();
+    }
+  };
 
-  const fill = e.flash > 0 ? '#ffffff' : e.freeze > 0 ? '#b8ecf5' : e.slow > 0 ? '#9fd2db' : null;
-  if (e.type === 'salt') {
+  if (type === 'salt') {
+    ctx.strokeStyle = '#8a7d6b'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-20 - arm, 5 + arm * 0.4);
+    ctx.moveTo(12, 0); ctx.lineTo(19 + arm, 3 - arm * 0.4); ctx.stroke();
     ctx.fillStyle = fill || '#c8b49a';
-    ctx.beginPath(); ctx.ellipse(0, 2, 14, 17, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#2b3d38'; ctx.beginPath(); ctx.arc(-5, -3, 2, 0, Math.PI*2); ctx.arc(5, -3, 2, 0, Math.PI*2); ctx.fill();
-  } else if (e.type === 'shell') {
+    ctx.beginPath(); ctx.ellipse(0, -1, 14, 17, -0.06, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(40,60,55,0.45)'; ctx.stroke();
+    ctx.fillStyle = '#e6d9c3';
+    ctx.beginPath(); ctx.moveTo(-6, -17); ctx.lineTo(-2, -24); ctx.lineTo(3, -17); ctx.closePath(); ctx.fill();
+    eyes(0, -6, false); mouth(0, 3);
+  } else if (type === 'shell') {
+    ctx.strokeStyle = '#4d5d58'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(-12, 10); ctx.lineTo(-20 + leg, 22); ctx.moveTo(12, 10); ctx.lineTo(20 - leg, 22); ctx.stroke();
     ctx.fillStyle = fill || '#7d96a8';
-    ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(2, 0, 18, 15, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = fill || '#4c687a';
-    ctx.beginPath(); ctx.ellipse(-14, 0, 8, 14, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#22363a'; ctx.beginPath(); ctx.arc(4, -4, 2.5, 0, Math.PI*2); ctx.fill();
-  } else if (e.type === 'eel') {
+    ctx.beginPath(); ctx.ellipse(-17, -4 + arm * 0.3, 9, 11, -0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-20, -10); ctx.lineTo(-27, -15 + arm * 0.4); ctx.lineTo(-23, -4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#d5e3ea'; ctx.beginPath(); ctx.arc(-17, -7, 3, 0, Math.PI * 2); ctx.fill();
+    eyes(5, -6, true); mouth(6, 4);
+  } else if (type === 'eel') {
+    ctx.strokeStyle = fill || '#69a9b0'; ctx.lineWidth = 11; ctx.lineCap = 'round';
+    const wag = Math.sin(step * 1.3) * 7;
+    ctx.beginPath(); ctx.moveTo(18, -2); ctx.quadraticCurveTo(30, -2 + wag, 38, 2 + wag); ctx.stroke();
     ctx.fillStyle = fill || '#69a9b0';
-    ctx.beginPath(); ctx.ellipse(0, 0, 21, 10, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(28, -8); ctx.lineTo(28, 8); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#1e3b3a'; ctx.beginPath(); ctx.arc(-11, -2, 2, 0, Math.PI*2); ctx.fill();
-  } else if (e.type === 'root') {
+    ctx.beginPath(); ctx.ellipse(-2, -2, 20, 10, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(30,70,70,0.4)'; ctx.stroke();
+    ctx.fillStyle = '#a8dbe0';
+    ctx.beginPath(); ctx.moveTo(-4, -11); ctx.lineTo(4, -19 + wag * 0.3); ctx.lineTo(7, -9); ctx.closePath(); ctx.fill();
+    eyes(-12, -5, true); mouth(-16, 2);
+  } else if (type === 'root') {
+    ctx.strokeStyle = '#6b5048'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(-12, 4); ctx.lineTo(-22 + arm, 12 + arm * 0.3);
+    ctx.moveTo(12, 4); ctx.lineTo(22 - arm, 12 - arm * 0.3); ctx.stroke();
     ctx.fillStyle = fill || '#8b6c62';
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
-      const a = i * Math.PI / 5, rr = i % 2 ? 12 : 19;
-      if (i === 0) ctx.moveTo(Math.cos(a)*rr, Math.sin(a)*rr); else ctx.lineTo(Math.cos(a)*rr, Math.sin(a)*rr);
+      const a = i * Math.PI / 5, rr = i % 2 ? 12 : 20;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr - 2);
+      else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr - 2);
     }
     ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#f0d8a8'; ctx.beginPath(); ctx.arc(-4, -3, 2.5, 0, Math.PI*2); ctx.arc(4, -3, 2.5, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = 'rgba(40,30,28,0.45)'; ctx.stroke();
+    eyes(0, -6, true, '#f4d98d'); mouth(0, 5);
   } else {
+    const phase = e.phase || 0;
+    ctx.strokeStyle = '#335261'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    const slam = e.bite > 0 ? 10 : arm;
+    ctx.beginPath(); ctx.moveTo(-26, -8); ctx.lineTo(-40, 12 + slam);
+    ctx.moveTo(26, -8); ctx.lineTo(40, 12 - slam); ctx.stroke();
     ctx.fillStyle = fill || '#4c6f80';
-    ctx.beginPath(); ctx.roundRect(-30, -32, 60, 58, 12); ctx.fill();
-    ctx.fillStyle = '#335261';
-    ctx.fillRect(-34, -10, 10, 30); ctx.fillRect(24, -10, 10, 30);
-    ctx.fillStyle = '#f3d489'; ctx.beginPath(); ctx.arc(-9, -12, 4, 0, Math.PI*2); ctx.arc(9, -12, 4, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(-30, -32, 60, 56, 12); ctx.fill();
+    ctx.strokeStyle = '#2a4552'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#6f9aab';
+    ctx.beginPath(); ctx.arc(0, -28, 14, Math.PI, 0); ctx.fill();
+    if (phase >= 1) {
+      ctx.strokeStyle = '#e37761'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-16, -20); ctx.lineTo(-8, -8); ctx.lineTo(-14, 2);
+      ctx.moveTo(14, -18); ctx.lineTo(9, -6); ctx.stroke();
+    }
+    eyes(0, -12, true, phase >= 2 ? '#ff8a5b' : '#f3d489');
+    mouth(0, 4);
     if (e.shieldUp) {
       ctx.strokeStyle = '#5fd0dc'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(0, -2, 40, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, -3, 43, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = '#1e6a8a'; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('双特性破盾', 0, -48);
+      ctx.fillText('需两种嫁接特性破盾', 0, -52);
     }
   }
+}
+
+function drawEnemy(e) {
+  const bounce = e.freeze > 0 ? 0 : Math.abs(Math.sin(e.step)) * 3;
+  const y = e.y - bounce;
+  const fill = e.flash > 0 ? '#ffffff' : e.freeze > 0 ? '#b8ecf5' : e.slow > 0 ? '#9fd2db' : null;
+  const stagger = (e.stagger || 0) > 0 ? 4 : 0;
+  ctx.save();
+  ctx.translate(e.x + stagger, y);
+  ctx.fillStyle = 'rgba(25, 55, 45, 0.12)';
+  ctx.beginPath(); ctx.ellipse(0, 25, e.boss ? 36 : 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+  if (e.affix === 'swift') {
+    ctx.strokeStyle = 'rgba(227, 162, 75, 0.7)'; ctx.lineWidth = 2;
+    for (let k = 0; k < 3; k++) {
+      const ox = 24 + k * 8;
+      ctx.beginPath(); ctx.moveTo(ox, -8 + k * 6); ctx.lineTo(ox + 10, -8 + k * 6); ctx.stroke();
+    }
+  }
+  if (e.affix === 'regen') {
+    ctx.strokeStyle = 'rgba(92, 184, 122, 0.75)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 22 + Math.sin(S.time * 4) * 2, 0, Math.PI * 2); ctx.stroke();
+  }
+  drawEnemyBody(e.type, fill, e, e.bite || 0);
   ctx.restore();
 
+  if (e.affix) {
+    const a = AFFIXES.find(x => x.id === e.affix);
+    if (a) {
+      ctx.fillStyle = a.color;
+      ctx.beginPath(); ctx.moveTo(e.x - 8, y - (e.boss ? 55 : 32)); ctx.lineTo(e.x, y - (e.boss ? 64 : 41));
+      ctx.lineTo(e.x + 8, y - (e.boss ? 55 : 32)); ctx.lineTo(e.x, y - (e.boss ? 46 : 23)); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '600 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(a.name[0], e.x, y - (e.boss ? 55 : 32));
+    }
+  }
   const bw = e.boss ? 68 : 36, bx = e.x - bw / 2, by = y - (e.boss ? 42 : 26);
   ctx.fillStyle = '#dce6e2'; ctx.fillRect(bx, by, bw, 4);
   ctx.fillStyle = e.boss ? '#d9922c' : '#d96452';
   ctx.fillRect(bx, by, bw * clamp(e.hp / e.maxHp, 0, 1), 4);
+  ctx.fillStyle = '#54746d'; ctx.font = '10px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('Lv.' + (e.lv || 1), bx, by - 3);
+}
+
+function drawCorpses() {
+  for (const c of S.corpses) {
+    ctx.save();
+    ctx.globalAlpha = clamp(c.life / 1.2, 0, 1) * 0.7;
+    ctx.translate(c.x, c.y + c.angle * 12);
+    ctx.rotate(-c.angle);
+    drawEnemyBody(c.type, '#9fb2ac', { step:0, phase:0, shieldUp:false }, 0);
+    ctx.restore();
+  }
+}
+
+function drawDrops() {
+  for (const d of S.drops) {
+    const color = d.type === 'coin' ? '#e3ad45' : d.type === 'dew' ? '#4cc39a' : '#8e73d6';
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    ctx.globalAlpha = d.age > 2.3 ? (2.8 - d.age) / 0.5 : 1;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(0, 0, 7 + Math.sin(S.time * 8 + d.x) * 0.8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '600 9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(d.type === 'coin' ? '金' : d.type === 'dew' ? '露' : '星', 0, 0);
+    ctx.restore();
+  }
 }
 
 function drawBullets() {
@@ -1089,7 +1513,7 @@ function drawOverlays() {
     const { r, c } = S.hover;
     if (!plantAt(r, c) && !isBlocked(r, c)) {
       ctx.globalAlpha = 0.45;
-      const ghost = { type:S.selected, r, c, graftTag:null, recoil:0, flash:0, shield:0, maxShield:0, saltWard:false };
+      const ghost = { type:S.selected, r, c, lv:1, age:5, graftTag:null, recoil:0, flash:0, shield:0, maxShield:0, saltWard:false, blink:1, charge:0, squash:0, levelGlow:0 };
       drawPlant(ghost);
       ctx.globalAlpha = 1;
     }
@@ -1143,13 +1567,18 @@ function drawTutorial() {
 
 function render() {
   ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  if (S.shake > 0) ctx.translate(rand(-S.shake, S.shake), rand(-S.shake, S.shake) * 0.6);
   drawBackground();
+  drawCorpses();
   for (const p of S.plants) drawPlant(p);
   for (const e of S.enemies) drawEnemy(e);
   drawBullets();
+  drawDrops();
   drawEffects();
   drawOverlays();
   drawTutorial();
+  ctx.restore();
 }
 
 function renderUI() {
@@ -1158,8 +1587,9 @@ function renderUI() {
   $('s-hp').textContent = S.hp + '/3';
   $('s-wave').textContent = S.wave + '/10';
   $('s-coin').textContent = S.meta.coins;
+  $('s-shard').textContent = S.shards;
   $('s-dia').textContent = S.meta.diamonds;
-  $('combo-count').textContent = '图鉴 ' + S.meta.discovered.length + '/36';
+  $('combo-count').textContent = '图鉴 ' + S.meta.discovered.length + '/36 · 威胁 Lv.' + Math.max(1, S.wave);
   const total = S.spawnQueue.length + S.enemies.length;
   const done = WAVES[Math.max(0, S.wave - 1)].list.length;
   $('wave-progress').style.width = (S.phase === 'playing' ? clamp((done - total) / done * 100, 0, 100) : 0) + '%';
@@ -1213,6 +1643,33 @@ function renderUI() {
     $('wave-preview').innerHTML = '<strong>第 ' + previewNo + ' 波 · ' + w.label + '</strong><br>' + desc;
   }
   $('treasure-list').textContent = S.treasures.length ? '宝物：' + S.treasures.map(t => t.name).join(' · ') : '';
+  const canShop = S.phase === 'prep' || S.phase === 'intermission';
+  $('buy-level').disabled = !canShop || S.shards < 2 || S.meta.coins < 40;
+  $('buy-hp').disabled = !canShop || S.meta.coins < 60 || S.hp >= S.maxHp;
+  $('buy-graft').disabled = !canShop || S.meta.coins < 30;
+  $('buy-shard').disabled = !canShop || S.meta.coins < 50;
+}
+
+function renderTech() {
+  $('tech-grid').innerHTML = TECHS.map(t => {
+    const lv = techLv(t.id), cost = t.base + t.step * lv;
+    const maxed = lv >= t.max;
+    return '<div class="choice"><div class="cn">' + t.name + ' <span class="hint">Lv.' + lv + '/' + t.max + '</span></div>' +
+      '<div class="cd">' + t.desc + '</div>' +
+      '<div class="actions" style="margin-top:8px"><button data-tech="' + t.id + '" ' + (maxed || S.meta.coins < cost ? 'disabled' : '') + '>' +
+      (maxed ? '已满级' : '升级 · ' + cost + ' 金币') + '</button></div></div>';
+  }).join('');
+  $('tech-grid').querySelectorAll('[data-tech]').forEach(b => b.onclick = () => {
+    const t = TECHS.find(x => x.id === b.dataset.tech);
+    const lv = techLv(t.id), cost = t.base + t.step * lv;
+    if (lv >= t.max || S.meta.coins < cost) return;
+    S.meta.coins -= cost;
+    S.meta.techs[t.id] = lv + 1;
+    saveMeta();
+    Sound.play('coin');
+    log('月辉科技：' + t.name + ' Lv.' + (lv + 1));
+    renderTech(); renderUI();
+  });
 }
 
 const RESONANCE_DESC = {
@@ -1262,7 +1719,10 @@ cvs.addEventListener('mouseleave', () => { S.hover = null; });
 cvs.addEventListener('click', ev => {
   if (S.paused || S.phase === 'start' || S.phase === 'victory' || S.phase === 'defeat') return;
   const rect = cvs.getBoundingClientRect();
+  const px = (ev.clientX - rect.left) * (W / rect.width);
   const py = (ev.clientY - rect.top) * (H / rect.height);
+  const drop = S.drops.find(d => Math.hypot(d.x - px, d.y - py) < 26);
+  if (drop) { collectDrop(drop); return; }
   if (py < BY && S.tut < 6) {
     S.tut = 6;
     info('已跳过新手引导。选右侧植物卡片 → 点草坪空格种植；按 G 嫁接。');
@@ -1314,7 +1774,8 @@ function inspectPlant(p) {
   const def = PLANTS[p.type];
   const t = traitsOf(p);
   const res = resonanceOf(p);
-  let html = '<strong>' + def.name + (isGraft(p) ? ' · 嫁接体' : '') + '</strong>　HP ' + Math.ceil(p.hp) + '/' + p.maxHp;
+  let html = '<strong>' + def.name + (isGraft(p) ? ' · 嫁接体' : '') + ' Lv.' + (p.lv || 1) + '</strong>　HP ' + Math.ceil(p.hp) + '/' + p.maxHp +
+    '　经验 ' + Math.floor(p.xp || 0) + '/' + (24 + ((p.lv || 1) - 1) * 20);
   if (p.shield > 0) html += '　护壁 ' + Math.ceil(p.shield);
   html += '<br>特性：' + t.map(x => '<span class="badge">' + x + '</span>').join('');
   if (res) html += '<br><strong>共鸣升级：' + res + '</strong>（行为变化，非数值翻倍）';
@@ -1377,6 +1838,38 @@ $('btn-themes').onclick = () => { renderThemes(); $('ov-themes').hidden = false;
 $('btn-themes-close').onclick = () => { $('ov-themes').hidden = true; };
 $('btn-codex').onclick = () => { renderCodex(); $('ov-codex').hidden = false; };
 $('btn-codex-close').onclick = () => { $('ov-codex').hidden = true; };
+$('btn-tech').onclick = () => { renderTech(); $('ov-tech').hidden = false; };
+$('btn-tech-close').onclick = () => { $('ov-tech').hidden = true; };
+
+$('buy-level').onclick = () => {
+  if (S.phase !== 'prep' && S.phase !== 'intermission') return;
+  if (S.shards < 2 || S.meta.coins < 40) return;
+  S.shards -= 2; S.meta.coins -= 40; saveMeta();
+  S.plants.forEach(p => { if (p.lv < 5) gainPlantXp(p, 999); else p.hp = p.maxHp; });
+  Sound.play('levelup');
+  info('全场植物提升 1 级并恢复生命。');
+  renderUI();
+};
+$('buy-hp').onclick = () => {
+  if (S.phase !== 'prep' && S.phase !== 'intermission') return;
+  if (S.meta.coins < 60 || S.hp >= S.maxHp) return;
+  S.meta.coins -= 60; S.hp++; saveMeta();
+  Sound.play('coin');
+  info('月心花恢复 1 点生命。'); renderUI();
+};
+$('buy-graft').onclick = () => {
+  if (S.phase !== 'prep' && S.phase !== 'intermission') return;
+  if (S.meta.coins < 30) return;
+  S.meta.coins -= 30; S.bonusGrafts++; saveMeta();
+  Sound.play('coin');
+  info('下一波接穗 +1。'); renderUI();
+};
+$('buy-shard').onclick = () => {
+  if (S.phase !== 'prep' && S.phase !== 'intermission') return;
+  if (S.meta.coins < 50) return;
+  S.meta.coins -= 50; S.shards++; saveMeta();
+  Sound.play('pickup'); renderUI();
+};
 $('btn-treasure-skip').onclick = () => pickTreasure(null);
 
 window.addEventListener('keydown', ev => {

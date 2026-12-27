@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>潮汐花园 · Tide Garden</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">
+    <h1>潮汐花园</h1>
+    <span>Tide Garden · 组合式塔防</span>
+  </div>
+  <div class="stat dew"><span class="k">露水</span><span class="v" id="s-dew">150</span></div>
+  <div class="stat graft"><span class="k">接穗</span><span class="v" id="s-graft">2/2</span></div>
+  <div class="stat hp"><span class="k">月心花</span><span class="v" id="s-hp">3/3</span></div>
+  <div class="stat"><span class="k">波次</span><span class="v" id="s-wave">0/10</span></div>
+  <div class="stat coin"><span class="k">金币</span><span class="v" id="s-coin">600</span></div>
+  <div class="stat dia"><span class="k">钻石</span><span class="v" id="s-dia">0</span></div>
+  <button id="btn-sound">音效：开</button>
+  <input type="range" id="vol" min="0" max="100" value="60" title="音量" style="width:66px;padding:0;vertical-align:middle">
+  <button id="btn-pause">暂停</button>
+  <button id="btn-restart">重开</button>
+  <button id="btn-themes">花园主题</button>
+  <button id="btn-help">规则</button>
+</div>
+
+<div class="layout">
+  <div class="stage">
+    <div class="canvas-wrap">
+      <canvas id="game" width="960" height="556"></canvas>
+    </div>
+    <div class="stage-foot">
+      <button class="primary" id="btn-wave">开始第 1 波</button>
+      <div class="wavebar"><i id="wave-progress"></i></div>
+      <span class="hint" id="phase-text">准备布阵</span>
+      <span class="hint" id="combo-count">图鉴 0/36</span>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="card">
+      <h2>操作模式 <small>快捷键 1-8 / G / X</small></h2>
+      <div class="modes">
+        <button class="active" data-mode="plant">种植</button>
+        <button data-mode="graft">嫁接 (G)</button>
+        <button data-mode="shovel">铲除 (X)</button>
+        <button data-mode="inspect">查看</button>
+      </div>
+      <div class="info" id="info" style="margin-top:9px">先种下两株相邻植物，再点「嫁接」：选主体 → 选相邻接穗，消耗 1 接穗合成一格。</div>
+    </div>
+
+    <div class="card">
+      <h2>植物 <small>点击解锁 / 种植</small></h2>
+      <div class="plants" id="plant-list"></div>
+      <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <label class="hint" style="display:flex;align-items:center;gap:5px;cursor:pointer">
+          <input type="checkbox" id="chk-allplants"> 全植物试玩
+        </label>
+        <button id="btn-skip" style="padding:4px 8px;font-size:11px">跳过休整</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>战报</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-start">
+  <div class="modal">
+    <h2>潮汐花园 · 怎么玩（只要 3 步）</h2>
+    <ul>
+      <li><strong>第 1 步 · 选植物</strong>：点右侧植物卡片（例如「1. 露珠草」），卡片会高亮表示已选中。</li>
+      <li><strong>第 2 步 · 种下去</strong>：点左边草坪的任意绿色空格，植物就种在那里了。露珠草会不断产出露水，用来种更多植物。</li>
+      <li><strong>第 3 步 · 嫁接</strong>：把两株植物种在上下左右相邻的位置，等 3 秒 → 点「嫁接 (G)」→ 先点一株、再点旁边那株，合成更强的新单位。</li>
+    </ul>
+    <p>开始后画面上方有 <strong>6 步手把手提示</strong>，照着点就行；右上角「规则」里有完整说明。</p>
+    <div class="actions">
+      <button class="primary" id="btn-start">开始游戏</button>
+      <button id="btn-start-all">开启全植物试玩</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-treasure" hidden>
+  <div class="modal">
+    <h2>休整期 · 宝物三选一</h2>
+    <p id="treasure-sub">选择一件改变规则的宝物，或跳过换取 30 露水。</p>
+    <div class="choices" id="treasure-choices"></div>
+    <div class="actions">
+      <button id="btn-treasure-skip">跳过，换 30 露水</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-end" hidden>
+  <div class="modal">
+    <h2 id="end-title">结算</h2>
+    <p id="end-body"></p>
+    <div class="actions">
+      <button class="primary" id="btn-again">再来一局</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-help" hidden>
+  <div class="modal">
+    <h2>规则速查</h2>
+    <ul>
+      <li><strong>种植</strong>：点选植物卡片 → 点草坪空格。按 1～8 快速选植物。</li>
+      <li><strong>嫁接</strong>：按 G → 点击主体植物 → 点击上下左右相邻的另一株。每波最多 2 次，占 1 格，另一格空出。</li>
+      <li><strong>共鸣</strong>：同种嫁接升级为行为变化，例如豆藤+豆藤 = 穿透 2 个目标、霜莓+霜莓 = 冻结 0.8 秒、石莲+石莲 = 护壁自愈。</li>
+      <li><strong>铲除</strong>：按 X → 点击植物。休整期免费 1 次，战斗中普通 10 露水 / 嫁接体 25 露水。</li>
+      <li><strong>Boss 破盾</strong>：让两种不同「嫁接特性」的嫁接体在 1.5 秒内先后命中潮汐巨像。</li>
+      <li><strong>奖励</strong>：金币解锁植物图纸；宝物每波三选一；钻石只解锁花园主题与外观，不影响胜负。</li>
+      <li><strong>音效</strong>：顶栏「音效：开/关」与音量滑块；首次点击画面后浏览器才允许发声。</li>
+    </ul>
+    <div class="actions"><button id="btn-help-close">关闭</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-themes" hidden>
+  <div class="modal">
+    <h2>花园主题 <small style="color:var(--muted);font-weight:400">仅外观，不影响战斗</small></h2>
+    <p>每首次通关第 5 波与第 10 波各获得 10 钻石。</p>
+    <div class="themegrid" id="theme-grid"></div>
+    <div class="actions"><button id="btn-themes-close">关闭</button></div>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>

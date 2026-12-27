@@ -1,0 +1,1390 @@
+(() => {
+'use strict';
+
+const ROWS = 5, COLS = 9;
+const CW = 78, CH = 84, BX = 118, BY = 92;
+const W = 960, H = 556;
+const ARMOR_BYPASS = ['冰缓', '溅射', '爆裂'];
+const SAVE_KEY = 'tide-garden-save-v1';
+
+const Sound = {
+  ctx:null, last:{}, unlocked:false,
+  init() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) this.ctx = new AC();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  ready() {
+    if (!S.meta.sound || !(S.meta.volume > 0) || !this.unlocked) return false;
+    this.init();
+    return !!this.ctx;
+  },
+  throttle(key, gap) {
+    const now = performance.now();
+    if (this.last[key] && now - this.last[key] < gap * 1000) return false;
+    this.last[key] = now;
+    return true;
+  },
+  tone(freq, dur, type, vol, endFreq, delay) {
+    if (!this.ready()) return;
+    const t = this.ctx.currentTime + (delay || 0);
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+    const v = (vol || 0.08) * S.meta.volume;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(v, t + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  },
+  noise(dur, vol, cutoff) {
+    if (!this.ready()) return;
+    const t = this.ctx.currentTime;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass'; filt.frequency.value = cutoff || 1200;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime((vol || 0.1) * S.meta.volume, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(filt); filt.connect(gain); gain.connect(this.ctx.destination);
+    src.start(t);
+  },
+  play(name) {
+    switch (name) {
+      case 'plant':
+        this.tone(340, 0.10, 'sine', 0.14, 560);
+        this.tone(180, 0.13, 'triangle', 0.07, 120, 0.02);
+        break;
+      case 'dew':
+        if (!this.throttle('dew', 0.25)) break;
+        this.tone(880, 0.12, 'sine', 0.055, 1320);
+        break;
+      case 'shoot':
+        if (!this.throttle('shoot', 0.14)) break;
+        this.tone(620, 0.055, 'triangle', 0.035, 420);
+        break;
+      case 'hit':
+        if (!this.throttle('hit', 0.08)) break;
+        this.tone(210, 0.05, 'square', 0.02, 130);
+        this.noise(0.03, 0.018, 1400);
+        break;
+      case 'slow':
+        if (!this.throttle('slow', 0.2)) break;
+        this.tone(1180, 0.14, 'sine', 0.05, 1580);
+        break;
+      case 'explode':
+        this.noise(0.36, 0.18, 700);
+        this.tone(115, 0.30, 'sawtooth', 0.10, 45);
+        break;
+      case 'graft':
+        [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.09, f * 1.01, i * 0.075));
+        break;
+      case 'resonance':
+        [1318, 1568, 2093].forEach((f, i) => this.tone(f, 0.22, 'sine', 0.07, f, 0.28 + i * 0.06));
+        break;
+      case 'plantDie':
+        this.tone(300, 0.22, 'sawtooth', 0.07, 110);
+        this.noise(0.10, 0.05, 800);
+        break;
+      case 'enemyDie':
+        if (!this.throttle('enemyDie', 0.07)) break;
+        this.tone(420, 0.09, 'sine', 0.05, 660);
+        break;
+      case 'damage':
+        this.tone(165, 0.30, 'sawtooth', 0.12, 85);
+        this.noise(0.14, 0.07, 420);
+        break;
+      case 'shield':
+        this.noise(0.22, 0.12, 2200);
+        [784, 1047, 1318].forEach((f, i) => this.tone(f, 0.2, 'sine', 0.08, f, i * 0.05));
+        break;
+      case 'waveStart':
+        this.tone(392, 0.18, 'triangle', 0.09, 392);
+        this.tone(523, 0.28, 'triangle', 0.09, 523, 0.16);
+        break;
+      case 'waveClear':
+        [523, 659, 784].forEach((f, i) => this.tone(f, 0.20, 'sine', 0.08, f, i * 0.10));
+        break;
+      case 'victory':
+        [523, 659, 784, 1047, 1318].forEach((f, i) => this.tone(f, 0.30, 'triangle', 0.10, f, i * 0.13));
+        break;
+      case 'defeat':
+        [392, 330, 262, 196].forEach((f, i) => this.tone(f, 0.34, 'sawtooth', 0.07, f * 0.98, i * 0.16));
+        break;
+      case 'treasure':
+        [784, 1047, 1318].forEach((f, i) => this.tone(f, 0.18, 'sine', 0.07, f * 1.02, i * 0.06));
+        break;
+      case 'coin':
+        this.tone(988, 0.10, 'sine', 0.08, 988);
+        this.tone(1319, 0.16, 'sine', 0.07, 1319, 0.07);
+        break;
+      case 'shovel':
+        this.noise(0.09, 0.06, 900);
+        this.tone(240, 0.09, 'triangle', 0.05, 150);
+        break;
+      case 'ui':
+        this.tone(700, 0.035, 'sine', 0.03, 900);
+        break;
+    }
+  }
+};
+
+const PLANTS = {
+  dew:   { name:'露珠草', cost:50,  hp:180, tag:'产出', color:'#57c48b', desc:'每 8 秒产 25 露水',        unlock:0 },
+  bean:  { name:'豆藤',   cost:75,  hp:200, tag:'连射', color:'#4c9fe0', dmg:20, rate:0.9, desc:'直线 20 伤 / 0.9 秒', unlock:0 },
+  frost: { name:'霜莓',   cost:100, hp:190, tag:'冰缓', color:'#5fd0dc', dmg:12, rate:1.2, desc:'12 伤 + 减速 30%', unlock:0 },
+  stone: { name:'石莲',   cost:50,  hp:450, tag:'护壁', color:'#d6a259', thorns:5, desc:'阻挡，反伤 5', unlock:0 },
+  thorn: { name:'荆棘环', cost:125, hp:210, tag:'溅射', color:'#c47cd4', dmg:15, rate:1.25, splash:15, desc:'命中溅射相邻格 15 伤', unlock:300 },
+  lamp:  { name:'光灯塔', cost:100, hp:180, tag:'增幅', color:'#ebc94e', aura:0.20, desc:'同行攻速 +20%', unlock:300 },
+  bomb:  { name:'盐爆菇', cost:125, hp:120, tag:'爆裂', color:'#e37761', desc:'一次性 3×3 范围 120 伤', unlock:450 },
+  vine:  { name:'蔓引',   cost:100, hp:200, tag:'牵引', color:'#89bf62', desc:'每 6 秒拉回最前敌人 1 格', unlock:400 }
+};
+const PKEYS = Object.keys(PLANTS);
+const TAG_COLOR = {
+  '产出':'#57c48b', '连射':'#4c9fe0', '冰缓':'#5fd0dc', '护壁':'#d6a259',
+  '溅射':'#c47cd4', '增幅':'#ebc94e', '爆裂':'#e37761', '牵引':'#89bf62'
+};
+
+const ENEMIES = {
+  salt:  { name:'盐粒怪',   hp:90,   speed:22, dmg:16, rate:1.0, coin:4 },
+  shell: { name:'壳蟹',     hp:220,  speed:16, dmg:22, rate:1.1, armor:0.6, coin:8 },
+  eel:   { name:'换道鳗',   hp:130,  speed:26, dmg:18, rate:1.0, switch:true, coin:9 },
+  root:  { name:'蚀根者',   hp:170,  speed:20, dmg:24, rate:1.0, preferGraft:true, coin:12 },
+  titan: { name:'潮汐巨像', hp:1400, speed:11, dmg:55, rate:1.4, boss:true, coin:60 }
+};
+
+const WAVES = [
+  { list:['salt','salt','salt'], interval:2.4, label:'试探' },
+  { list:['salt','salt','salt','salt','salt'], interval:2.0, label:'盐粒潮' },
+  { list:['salt','salt','shell','salt','salt','salt','salt'], interval:1.9, label:'硬壳出现' },
+  { list:['salt','salt','shell','eel','salt','shell','salt','salt','eel'], interval:1.8, label:'涨潮 · 最右列封锁', tide:'high' },
+  { list:['salt','shell','eel','salt','root','salt','shell','eel','salt','salt'], interval:1.7, label:'蚀根者' },
+  { list:['salt','salt','shell','shell','root','eel','salt','root','salt','shell','salt'], interval:1.6, label:'双重压力' },
+  { list:['salt','eel','root','salt','shell','eel','root','salt','shell','eel','root','salt'], interval:1.55, label:'霜雾 · 嫁接体免疫', tide:'frost' },
+  { list:['salt','shell','shell','eel','root','salt','eel','root','shell','salt','salt','root','eel'], interval:1.45, label:'潮线逼近' },
+  { list:['salt','salt','shell','root','eel','shell','root','salt','eel','shell','root','salt','eel','salt'], interval:1.35, label:'决战前夜' },
+  { list:['titan','salt','shell','root','eel','salt','shell','root','salt','eel','shell','root','salt'], interval:1.6, label:'退潮 · 潮汐巨像', tide:'surge' }
+];
+
+const TREASURES = [
+  { id:'twin', name:'双生花种', desc:'本局首次嫁接不消耗接穗。' },
+  { id:'ward', name:'盐晶护符', desc:'每行第一株植物免疫一次伤害。' },
+  { id:'greedy', name:'贪潮铃', desc:'露水产出 +25%。', warn:'代价：每波随机封锁 1 格 8 秒。' },
+  { id:'compass', name:'潮汐罗盘', desc:'接穗上限 +1，并预览来袭行。' },
+  { id:'moonleaf', name:'月辉叶', desc:'嫁接体攻击频率 +15%。' },
+  { id:'backflow', name:'逆流种', desc:'战斗中铲除植物返还全额露水（每波 1 次）。' },
+  { id:'deeproot', name:'深根契约', desc:'接穗上限 +1。', warn:'代价：露水自动回复 −2/秒。' },
+  { id:'icebox', name:'冰晶匣', desc:'冰缓持续时间延长至 3.5 秒。' },
+  { id:'ember', name:'爆裂余烬', desc:'爆裂伤害 +30%。', warn:'代价：爆裂冷却 +2 秒。' },
+  { id:'sanctuary', name:'月心庇护', desc:'月心花恢复 1 点生命；已满则改为 +80 金币。' }
+];
+
+const THEMES = [
+  { id:'dawn',  name:'晨曦花园', cost:0,  sky:'#dcefe9', lawnA:'#cbe5c8', lawnB:'#bcdcb9', sea:'#a7d7dd', grid:'#a9cfa9' },
+  { id:'moon',  name:'月夜花园', cost:10, sky:'#cdd8ec', lawnA:'#bfd5cf', lawnB:'#afc9c2', sea:'#9dbdd8', grid:'#9dbbb4' },
+  { id:'abyss', name:'深海花园', cost:20, sky:'#c8e5ea', lawnA:'#b9dfd2', lawnB:'#a8d4c6', sea:'#86c6d2', grid:'#9ac9ba' }
+];
+
+const $ = id => document.getElementById(id);
+const cvs = $('game'), ctx = cvs.getContext('2d');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const cx = c => BX + c * CW + CW / 2;
+const cy = r => BY + r * CH + CH / 2;
+
+function loadMeta() {
+  const base = { coins:600, diamonds:0, unlocked:['dew','bean','frost','stone'], bestWave:0, discovered:[], theme:'dawn', free5:false, free10:false, sound:true, volume:0.6 };
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}');
+    return Object.assign(base, raw);
+  } catch (e) { return base; }
+}
+function saveMeta() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S.meta)); } catch (e) {}
+}
+
+const S = {
+  phase:'start', wave:0, dew:150, grafts:2, graftCap:2, hp:3,
+  plants:[], enemies:[], bullets:[], particles:[], floats:[],
+  mode:'plant', selected:null, graftMain:null, hover:null,
+  time:0, paused:false, spawnQueue:[], spawnTimer:0, interTimer:0,
+  tide:{ blockCol:-1, frost:false, surgeRow:-1, surgeTimer:0, surgeCd:0, greedyCol:-1, greedyTimer:0 },
+  treasures:[], treasureChoices:[], freeGraft:false, saltWard:false,
+  moonleaf:false, backflowUsed:false, greedy:false, compass:false, deeproot:false,
+  icebox:false, ember:false, allPlants:false,
+  meta:loadMeta(), log:[], uid:1, tut:0
+};
+
+const TUT_TEXT = [
+  '第 1 步 / 6：点右侧「1. 露珠草」卡片选中它',
+  '第 2 步 / 6：点左边草坪任意空格，把露珠草种下去',
+  '第 3 步 / 6：点右侧「2. 豆藤」卡片',
+  '第 4 步 / 6：把豆藤种在露珠草的上下左右相邻格',
+  '第 5 步 / 6：等 3 秒 → 点「嫁接 (G)」→ 先点豆藤，再点露珠草',
+  '第 6 步 / 6：嫁接完成！点左下「开始第 1 波」放潮蚀者进来'
+];
+
+function log(msg) {
+  S.log.unshift(msg);
+  if (S.log.length > 20) S.log.pop();
+  $('log').innerHTML = S.log.slice(0, 7).map(x => '<div>' + x + '</div>').join('');
+}
+function info(html) { $('info').innerHTML = html; }
+function floatText(x, y, text, color) {
+  S.floats.push({ x, y, text, color:color || '#1f3430', life:0.9, vy:-26 });
+}
+function burst(x, y, color, n) {
+  for (let i = 0; i < (n || 7); i++) {
+    const a = Math.random() * Math.PI * 2, sp = rand(30, 95);
+    S.particles.push({ x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, r:rand(2,4.5), color, life:rand(0.3,0.7) });
+  }
+}
+function traitsOf(p) {
+  const main = PLANTS[p.type].tag;
+  return p.graftTag ? [main, p.graftTag] : [main];
+}
+function hasTrait(p, tag) { return traitsOf(p).includes(tag); }
+function resonanceOf(p) { return p.graftTag && p.graftTag === PLANTS[p.type].tag ? p.graftTag : null; }
+function isGraft(p) { return !!p.graftTag; }
+function plantAt(r, c) { return S.plants.find(p => p.r === r && p.c === c && p.hp > 0); }
+function selectedTheme() { return THEMES.find(t => t.id === S.meta.theme) || THEMES[0]; }
+
+function isBlocked(r, c) {
+  if (S.tide.blockCol === c || S.tide.greedyCol === c) return true;
+  if (S.tide.surgeRow === r && S.tide.surgeTimer > 0) return true;
+  return false;
+}
+
+function newRun() {
+  S.phase = 'prep';
+  S.wave = 0; S.dew = 150; S.grafts = 2; S.graftCap = 2; S.hp = 3;
+  S.plants = []; S.enemies = []; S.bullets = []; S.particles = []; S.floats = [];
+  S.spawnQueue = []; S.spawnTimer = 0; S.interTimer = 0;
+  S.tide = { blockCol:-1, frost:false, surgeRow:-1, surgeTimer:0, surgeCd:0, greedyCol:-1, greedyTimer:0 };
+  S.treasures = []; S.treasureChoices = []; S.freeGraft = false; S.saltWard = false;
+  S.moonleaf = false; S.backflowUsed = false; S.greedy = false; S.compass = false;
+  S.deeproot = false; S.icebox = false; S.ember = false;
+  S.mode = 'plant'; S.selected = null; S.graftMain = null; S.paused = false;
+  S.freeRemoveUsed = false; S.backflow = false;
+  S.tut = 0;
+  S.log = [];
+  $('ov-end').hidden = true; $('ov-treasure').hidden = true;
+  $('btn-wave').disabled = false;
+  $('btn-wave').textContent = '开始第 1 波';
+  log('新的一局开始：先种露珠草与豆藤，再把相邻植物嫁接。');
+  setMode('plant');
+  renderUI();
+}
+
+function addPlant(type, r, c) {
+  const def = PLANTS[type];
+  if (plantAt(r, c)) return false;
+  if (isBlocked(r, c)) { info('此格被潮水封锁，无法种植。'); return false; }
+  if (S.dew < def.cost) { info('露水不足，需要 ' + def.cost + '。'); return false; }
+  S.dew -= def.cost;
+  const p = {
+    id:S.uid++, type, r, c, hp:def.hp, maxHp:def.hp,
+    graftTag:null, age:0, shield:0, maxShield:0, saltWard:false,
+    shootCd:0.3, prodCd:def.tag==='产出'?8:0, pullCd:6, bombCd:0.5,
+    recoil:0, flash:0
+  };
+  if (S.saltWard && !S.plants.some(q => q.r === r)) p.saltWard = true;
+  S.plants.push(p);
+  Sound.play('plant');
+  burst(cx(c), cy(r), def.color, 6);
+  if (S.tut === 1 && type === 'dew') S.tut = 2;
+  else if (S.tut === 3 && type === 'bean') {
+    const adj = S.plants.some(q => q !== p && Math.abs(q.r - p.r) + Math.abs(q.c - p.c) === 1);
+    if (adj) { S.tut = 4; info('两株已相邻！等 3 秒后点「嫁接 (G)」把它们合成一株。'); }
+    else info('豆藤要种在露珠草的上下左右紧挨着的一格，才能嫁接哦。');
+  } else info('<strong>' + def.name + '</strong> 已种下。种下 3 秒后可作为嫁接材料。');
+  renderUI();
+  return true;
+}
+
+function removePlant(p, refund) {
+  const idx = S.plants.indexOf(p);
+  if (idx < 0) return;
+  if (refund) S.dew += refund;
+  burst(cx(p.c), cy(p.r), '#9ab8ad', 9);
+  S.plants.splice(idx, 1);
+  if (S.graftMain === p) S.graftMain = null;
+}
+
+function doGraft(main, donor) {
+  if (!main || !donor || main === donor) return false;
+  if (main.age < 3 || donor.age < 3) { info('两株植物都需种下至少 3 秒才能嫁接。'); return false; }
+  if (isGraft(main) || isGraft(donor)) { info('嫁接体不能再次嫁接，请选两株基础植物。'); return false; }
+  if (Math.abs(main.r - donor.r) + Math.abs(main.c - donor.c) !== 1) { info('只能嫁接上下左右相邻的两株。'); return false; }
+  if (S.graftsUsed >= 2) { info('本波嫁接次数已用完（上限 2 次）。'); return false; }
+  const free = S.freeGraft;
+  if (!free && S.grafts <= 0) { info('接穗不足，等下一波补满。'); return false; }
+  if (free) S.freeGraft = false; else S.grafts--;
+  S.graftsUsed++;
+  const tag = PLANTS[donor.type].tag;
+  main.graftTag = tag;
+  main.hp = Math.max(main.hp, PLANTS[main.type].hp * 0.7);
+  main.maxHp = Math.max(main.maxHp, main.hp);
+  if (tag === '护壁') { main.shield = 180; main.maxShield = 180; }
+  if (donor.saltWard) main.saltWard = true;
+  removePlant(donor, 0);
+  const key = [PLANTS[main.type].tag, tag].sort().join('+');
+  if (!S.meta.discovered.includes(key)) {
+    S.meta.discovered.push(key);
+    saveMeta();
+    log('新组合收录：' + PLANTS[main.type].tag + ' + ' + tag + '（图鉴 ' + S.meta.discovered.length + '/36）');
+  }
+  const res = resonanceOf(main);
+  Sound.play('graft');
+  if (res) Sound.play('resonance');
+  burst(cx(main.c), cy(main.r), TAG_COLOR[tag], 14);
+  floatText(cx(main.c), cy(main.r) - 20, res ? '共鸣 · ' + res : PLANTS[main.type].name + '·' + tag, TAG_COLOR[tag]);
+  info('<strong>' + PLANTS[main.type].name + ' + ' + tag + '</strong> 嫁接成功。' + (res ? '触发同名共鸣：行为升级。' : '已获得附加特性：' + tag + '。'));
+  log('嫁接：' + PLANTS[main.type].name + ' + ' + tag + (res ? '（共鸣）' : ''));
+  S.graftMain = null;
+  if (S.tut === 4) { S.tut = 5; info('嫁接成功！现在点左下角「开始第 1 波」，看它自动发射冰弹打怪。'); }
+  setMode('plant');
+  renderUI();
+  return true;
+}
+
+function startWave(n) {
+  S.wave = n;
+  const w = WAVES[n - 1];
+  S.phase = 'playing';
+  S.graftCap = 2 + (S.compass ? 1 : 0) + (S.deeproot ? 1 : 0);
+  S.grafts = S.graftCap;
+  S.graftsUsed = 0;
+  S.backflowUsed = false;
+  S.tide.blockCol = (w.tide === 'high') ? 8 : -1;
+  S.tide.frost = (w.tide === 'frost');
+  S.tide.surgeRow = -1; S.tide.surgeTimer = 0;
+  S.tide.surgeCd = (w.tide === 'surge') ? 18 : 0;
+  if (S.greedy) { S.tide.greedyCol = Math.floor(Math.random() * COLS); S.tide.greedyTimer = 8; }
+  S.spawnQueue = w.list.map(type => ({ type, r:Math.floor(Math.random() * ROWS) }));
+  if (S.compass) {
+    S.spawnQueue.forEach((q, i) => { if (i < 5) q.r = (q.r + i) % ROWS; });
+  }
+  S.spawnTimer = 0.6;
+  Sound.play('waveStart');
+  if (n === 1 && S.tut === 5) S.tut = 6;
+  $('ov-treasure').hidden = true;
+  log('第 ' + n + ' 波 · ' + w.label + '（接穗补至 ' + S.grafts + '）');
+  if (w.tide === 'high') log('提示：涨潮封锁最右一列，本波不可在该列种植。');
+  if (w.tide === 'frost') log('提示：霜雾使普通植物攻速 −25%，嫁接体免疫。');
+  if (w.tide === 'surge') log('提示：每 18 秒随机一行涌浪；巨像护盾需两种不同嫁接特性同时命中。');
+  $('btn-wave').textContent = '第 ' + n + ' 波进行中';
+  $('btn-wave').disabled = true;
+  renderUI();
+}
+
+function endWave() {
+  const bonus = 20 + S.wave * 2;
+  S.meta.coins += bonus;
+  if (S.wave >= S.meta.bestWave) S.meta.bestWave = S.wave;
+  if (S.wave === 5 && !S.meta.free5) { S.meta.free5 = true; S.meta.diamonds += 10; log('首次通过第 5 波，获得 10 钻石'); }
+  if (S.wave === 10 && !S.meta.free10) { S.meta.free10 = true; S.meta.diamonds += 10; log('首次通过第 10 波，获得 10 钻石'); }
+  saveMeta();
+  Sound.play('waveClear');
+  if (S.wave >= 10) {
+    showEnd(true);
+    return;
+  }
+  S.phase = 'intermission';
+  S.interTimer = 12;
+  $('btn-wave').disabled = false;
+  $('btn-wave').textContent = '开始第 ' + (S.wave + 1) + ' 波';
+  log('第 ' + S.wave + ' 波清场，金币 +' + bonus + '。休整 12 秒。');
+  if (S.treasures.length < 4) {
+    const pool = TREASURES.filter(t => !S.treasures.some(x => x.id === t.id));
+    const picks = [];
+    while (picks.length < 3 && pool.length) picks.push(pool.splice(Math.floor(Math.random()*pool.length), 1)[0]);
+    S.treasureChoices = picks;
+    showTreasures();
+  }
+  renderUI();
+}
+
+function showTreasures() {
+  const box = $('treasure-choices');
+  box.innerHTML = S.treasureChoices.map((t, i) =>
+    '<button class="choice" data-ti="' + i + '"><div class="cn">' + t.name + '</div><div class="cd">' + t.desc + '</div>' +
+    (t.warn ? '<div class="cw">' + t.warn + '</div>' : '') + '</button>'
+  ).join('');
+  box.querySelectorAll('[data-ti]').forEach(b => b.onclick = () => pickTreasure(S.treasureChoices[+b.dataset.ti]));
+  $('treasure-sub').textContent = '第 ' + (S.wave + 1) + ' 波前休整 · 已持有 ' + S.treasures.length + '/4 件宝物';
+  $('ov-treasure').hidden = false;
+}
+
+function pickTreasure(t) {
+  if (!t) { S.dew += 30; log('跳过宝物，换取 30 露水'); }
+  else {
+    S.treasures.push(t);
+    if (t.id === 'twin') S.freeGraft = true;
+    if (t.id === 'ward') {
+      S.saltWard = true;
+      for (let r = 0; r < ROWS; r++) {
+        const first = S.plants.filter(p => p.r === r).sort((a,b) => a.c - b.c)[0];
+        if (first) first.saltWard = true;
+      }
+    }
+    if (t.id === 'greedy') S.greedy = true;
+    if (t.id === 'compass') S.compass = true;
+    if (t.id === 'moonleaf') S.moonleaf = true;
+    if (t.id === 'backflow') S.backflow = true;
+    if (t.id === 'deeproot') S.deeproot = true;
+    if (t.id === 'icebox') S.icebox = true;
+    if (t.id === 'ember') S.ember = true;
+    if (t.id === 'sanctuary') {
+      if (S.hp < 3) S.hp++;
+      else { S.meta.coins += 80; saveMeta(); }
+    }
+    log('获得宝物：' + t.name);
+  }
+  Sound.play('treasure');
+  $('ov-treasure').hidden = true;
+  renderUI();
+}
+
+function showEnd(win) {
+  S.phase = win ? 'victory' : 'defeat';
+  $('end-title').textContent = win ? '守住了月心花 · 胜利' : '月心花凋零 · 失败';
+  $('end-body').innerHTML =
+    '抵达波次：<strong>' + S.wave + ' / 10</strong>　|　本局宝物：<strong>' + S.treasures.map(t => t.name).join('、') + '</strong><br>' +
+    '组合图鉴：<strong>' + S.meta.discovered.length + ' / 36</strong>　|　累计金币：<strong>' + S.meta.coins + '</strong>　|　钻石：<strong>' + S.meta.diamonds + '</strong>';
+  Sound.play(win ? 'victory' : 'defeat');
+  $('ov-end').hidden = false;
+  $('btn-wave').disabled = true;
+  renderUI();
+}
+
+function damagePlant(p, amount, enemy) {
+  if (p.saltWard) {
+    p.saltWard = false;
+    floatText(cx(p.c), cy(p.r) - 18, '护符抵挡', '#d9922c');
+    return;
+  }
+  let dmg = amount;
+  if (p.shield > 0) {
+    const absorb = Math.min(p.shield, dmg);
+    p.shield -= absorb;
+    dmg -= absorb;
+  }
+  p.hp -= dmg;
+  p.flash = 0.16;
+  const def = PLANTS[p.type];
+  if (enemy && def.thorns) damageEnemy(enemy, def.thorns, ['护壁'], false);
+  if (p.hp <= 0) {
+    log(def.name + (isGraft(p) ? '·' + p.graftTag : '') + ' 被潮蚀者摧毁');
+    Sound.play('plantDie');
+    removePlant(p, 0);
+  }
+}
+
+function damageEnemy(e, dmg, tags, graftTag) {
+  if (e.hp <= 0) return;
+  const bypass = tags && tags.some(t => ARMOR_BYPASS.includes(t));
+  const def = ENEMIES[e.type];
+  const final = bypass ? dmg : dmg * (1 - (def.armor || 0));
+  e.hp -= final;
+  e.flash = 0.12;
+  Sound.play(tags && tags.includes('冰缓') ? 'slow' : 'hit');
+  floatText(e.x, e.y - 22, String(Math.round(final)), bypass ? '#2a9d8f' : '#1f3430');
+  if (e.boss && e.shieldUp && graftTag) {
+    e.tagHits[graftTag] = S.time;
+    const recent = Object.keys(e.tagHits).filter(k => S.time - e.tagHits[k] < 1.5);
+    if (recent.length >= 2) {
+      e.shieldUp = false;
+      Sound.play('shield');
+      burst(e.x, e.y, '#5fd0dc', 24);
+      floatText(e.x, e.y - 45, '护盾破碎！', '#d96452');
+      log('两种不同嫁接特性同时命中，潮汐巨像护盾破碎！');
+    }
+  }
+  if (e.hp <= 0) {
+    burst(e.x, e.y, e.boss ? '#d9922c' : '#7fb3a8', e.boss ? 30 : 10);
+    S.meta.coins += def.coin;
+    saveMeta();
+    const idx = S.enemies.indexOf(e);
+    if (idx >= 0) S.enemies.splice(idx, 1);
+    Sound.play('enemyDie');
+    if (e.boss) log('潮汐巨像被击溃！');
+  }
+}
+
+function fireBullet(p, dmg, tags, graftTag, extra) {
+  const res = resonanceOf(p);
+  const b = {
+    x:cx(p.c) + 24, y:cy(p.r) - 4, r:p.r, vx:290,
+    dmg, tags:tags.slice(), graftTag:graftTag || null,
+    pierce:(res === '连射' ? 2 : 1), hit:[],
+    splash:tags.includes('溅射') ? (res === '溅射' ? 24 : 15) : 0,
+    splashRange:(res === '溅射' ? 2 : 1),
+    slow:tags.includes('冰缓') ? (res === '冰缓' ? 0.55 : 0.3) : 0,
+    freeze:(res === '冰缓' ? 0.8 : 0),
+    color:TAG_COLOR[graftTag || PLANTS[p.type].tag],
+    life:2.5
+  };
+  if (extra) Object.assign(b, extra);
+  S.bullets.push(b);
+  p.recoil = 7;
+  Sound.play('shoot');
+}
+
+function shootDamage(p) {
+  const def = PLANTS[p.type];
+  if (def.dmg) return def.dmg;
+  if (p.graftTag && ['冰缓','溅射','增幅','牵引','连射'].includes(p.graftTag)) return 12;
+  return 0;
+}
+function shootRate(p) {
+  return PLANTS[p.type].rate || 1.15;
+}
+
+function updatePlants(dt) {
+  for (const p of S.plants) {
+    p.age += dt;
+    p.recoil = Math.max(0, p.recoil - dt * 40);
+    p.flash = Math.max(0, p.flash - dt);
+    const res = resonanceOf(p);
+    const tags = traitsOf(p);
+    if (res === '护壁' && p.maxShield > 0) p.shield = Math.min(p.maxShield, p.shield + 8 * dt);
+
+    let rate = 1;
+    for (const q of S.plants) {
+      if (q !== p && q.r === p.r && hasTrait(q, '增幅')) rate += (resonanceOf(q) === '增幅' ? 0.35 : PLANTS[q.type].aura || 0.2);
+    }
+    if (S.tide.frost && !isGraft(p)) rate *= 0.75;
+    if (S.moonleaf && isGraft(p)) rate *= 1.15;
+
+    const dmg = shootDamage(p);
+    if (dmg > 0) {
+      p.shootCd -= dt * rate;
+      const target = S.enemies.find(e => e.r === p.r && e.x > cx(p.c) - 10 && e.hp > 0);
+      if (target && p.shootCd <= 0) {
+        fireBullet(p, dmg, tags, p.graftTag);
+        p.shootCd = shootRate(p);
+      }
+    }
+
+    if (tags.includes('产出')) {
+      p.prodCd -= dt;
+      if (p.prodCd <= 0) {
+        const amt = Math.round((res === '产出' ? 35 : 25) * (S.greedy ? 1.25 : 1));
+        S.dew += amt;
+        Sound.play('dew');
+        floatText(cx(p.c), cy(p.r) - 18, '+' + amt + ' 露水', '#2a9d8f');
+        burst(cx(p.c), cy(p.r), '#8de0b2', 5);
+        p.prodCd = res === '产出' ? 6 : 8;
+        if (res === '产出') fireBullet(p, 12, ['连射'], '连射');
+      }
+    }
+
+    if (tags.includes('牵引')) {
+      p.pullCd -= dt;
+      if (p.pullCd <= 0) {
+        const front = S.enemies.filter(e => e.r === p.r && e.x > cx(p.c)).sort((a,b) => a.x - b.x)[0];
+        if (front) {
+          const steps = res === '牵引' ? 2 : 1;
+          front.x = Math.max(BX + 20, front.x - steps * CW * 0.72);
+          burst(front.x, front.y, '#89bf62', 6);
+          if (res === '牵引') damageEnemy(front, 20, tags, p.graftTag);
+          p.pullCd = 6;
+        }
+      }
+    }
+
+    if (tags.includes('爆裂')) {
+      p.bombCd -= dt;
+      const near = S.enemies.some(e => e.x > cx(p.c) - 40 && e.x < cx(p.c) + 130 && Math.abs(e.r - p.r) <= 1);
+      if (near && p.bombCd <= 0) {
+        const dmg = Math.round((res === '爆裂' ? 160 : 120) * (S.ember ? 1.3 : 1));
+        const span = res === '爆裂' ? 2 : 1;
+        S.enemies.slice().forEach(e => {
+          if (Math.abs(e.r - p.r) <= span && Math.abs(e.x - cx(p.c)) <= (span + 0.6) * CW) {
+            damageEnemy(e, dmg, tags, p.graftTag);
+          }
+        });
+        Sound.play('explode');
+        burst(cx(p.c), cy(p.r), '#e37761', 26);
+        floatText(cx(p.c), cy(p.r) - 25, '爆裂', '#d96452');
+        if (p.type === 'bomb') { removePlant(p, 0); continue; }
+        p.bombCd = 6 + (S.ember ? 2 : 0);
+      }
+    }
+  }
+}
+
+function updateBullets(dt) {
+  for (let i = S.bullets.length - 1; i >= 0; i--) {
+    const b = S.bullets[i];
+    b.x += b.vx * dt;
+    b.life -= dt;
+    let consumed = false;
+    for (const e of S.enemies) {
+      if (e.hp <= 0 || b.hit.includes(e.id)) continue;
+      if (Math.abs(e.y - b.y) < 26 && Math.abs(e.x - b.x) < (e.boss ? 34 : 18)) {
+        b.hit.push(e.id);
+        if (b.slow > 0) {
+          e.slow = b.slow;
+          e.slowTimer = S.icebox ? 3.5 : 2;
+          if (b.freeze > 0) e.freeze = b.freeze;
+        }
+        damageEnemy(e, b.dmg, b.tags, b.graftTag);
+        if (b.splash > 0) {
+          S.enemies.slice().forEach(o => {
+            if (o !== e && o.hp > 0 && Math.abs(o.r - e.r) <= b.splashRange && Math.abs(o.x - e.x) < CW * (b.splashRange + 0.4)) {
+              damageEnemy(o, b.splash, b.tags, b.graftTag);
+            }
+          });
+          burst(e.x, e.y, b.color, 8);
+        }
+        if (b.pierce <= b.hit.length) { consumed = true; break; }
+      }
+    }
+    if (consumed || b.life <= 0 || b.x > W + 30) S.bullets.splice(i, 1);
+  }
+}
+
+function spawnEnemy(type, r) {
+  const def = ENEMIES[type];
+  let row = r;
+  if (type === 'root') {
+    const counts = Array(ROWS).fill(0);
+    S.plants.forEach(p => { if (isGraft(p)) counts[p.r] += 2; });
+    const max = Math.max(...counts);
+    if (max > 0) row = counts.indexOf(max);
+  }
+  S.enemies.push({
+    id:S.uid++, type, r:row, targetR:row, y:cy(row), x:W - 40 + rand(0, 26),
+    hp:def.hp, maxHp:def.hp, slow:0, slowTimer:0, freeze:0,
+    atkCd:0.4, flash:0, step:S.uid * 0.7, switched:false,
+    shieldUp:!!def.boss, tagHits:{}
+  });
+}
+
+function updateEnemies(dt) {
+  for (const e of S.enemies.slice()) {
+    const def = ENEMIES[e.type];
+    e.flash = Math.max(0, e.flash - dt);
+    if (e.slowTimer > 0) { e.slowTimer -= dt; if (e.slowTimer <= 0) e.slow = 0; }
+    if (e.freeze > 0) { e.freeze -= dt; continue; }
+
+    let speed = def.speed * (1 - e.slow) * (S.tide.surgeRow === e.r && S.tide.surgeTimer > 0 ? 1.2 : 1);
+
+    if (def.switch && !e.switched && e.x < BX + COLS * CW - 3 * CW) {
+      e.switched = true;
+      const counts = Array(ROWS).fill(0);
+      S.plants.forEach(p => counts[p.r]++);
+      counts[e.r] += 1;
+      const min = Math.min(...counts);
+      const candidates = counts.map((v,i) => v === min ? i : -1).filter(i => i >= 0);
+      e.targetR = candidates[Math.floor(Math.random() * candidates.length)];
+      log('换道鳗切入第 ' + (e.targetR + 1) + ' 行');
+    }
+    e.y += (cy(e.targetR) - e.y) * Math.min(1, dt * 4);
+    if (Math.abs(e.y - cy(e.targetR)) < 1) e.r = e.targetR;
+
+    const blocker = S.plants.filter(p => p.r === e.r)
+      .map(p => ({ p, px:cx(p.c) }))
+      .filter(o => e.x <= o.px + 26 && e.x >= o.px - CW * 0.55)
+      .sort((a,b) => b.px - a.px)[0];
+
+    if (blocker) {
+      e.atkCd -= dt;
+      if (e.atkCd <= 0) {
+        const mult = def.preferGraft && isGraft(blocker.p) ? 1.6 : 1;
+        damagePlant(blocker.p, def.dmg * mult, e);
+        e.atkCd = def.rate;
+      }
+    } else {
+      e.x -= speed * dt;
+      e.step += dt * (e.slow > 0 ? 5 : 9);
+    }
+
+    if (e.x <= BX - 10) {
+      S.hp--;
+      Sound.play('damage');
+      floatText(62, cy(2), '-1 生命', '#d96452');
+      burst(76, cy(e.r), '#d96452', 12);
+      log(def.name + ' 突破防线，月心花 −1');
+      const idx = S.enemies.indexOf(e);
+      if (idx >= 0) S.enemies.splice(idx, 1);
+      if (S.hp <= 0) { showEnd(false); return; }
+    }
+  }
+}
+
+function updateWaves(dt) {
+  if (S.phase === 'playing' && S.wave >= 1) {
+    if (S.spawnQueue.length) {
+      S.spawnTimer -= dt;
+      if (S.spawnTimer <= 0) {
+        const next = S.spawnQueue.shift();
+        spawnEnemy(next.type, next.r);
+        S.spawnTimer = WAVES[S.wave - 1].interval;
+      }
+    } else if (S.enemies.length === 0) {
+      endWave();
+      return;
+    }
+    if (S.tide.surgeCd > 0) {
+      S.tide.surgeCd -= dt;
+      if (S.tide.surgeCd <= 0) {
+        S.tide.surgeRow = Math.floor(Math.random() * ROWS);
+        S.tide.surgeTimer = 5;
+        S.tide.surgeCd = 18;
+        log('退潮涌浪：第 ' + (S.tide.surgeRow + 1) + ' 行植物持续受损！');
+      }
+    }
+    if (S.tide.surgeTimer > 0) {
+      S.tide.surgeTimer -= dt;
+      for (const p of S.plants.slice()) {
+        if (p.r === S.tide.surgeRow) damagePlant(p, 9 * dt, null);
+      }
+      if (S.tide.surgeTimer <= 0) S.tide.surgeRow = -1;
+    }
+    if (S.tide.greedyTimer > 0) {
+      S.tide.greedyTimer -= dt;
+      if (S.tide.greedyTimer <= 0) S.tide.greedyCol = -1;
+    }
+  } else if (S.phase === 'intermission') {
+    if ($('ov-treasure').hidden) S.interTimer -= dt;
+    if (S.interTimer <= 0) startWave(S.wave + 1);
+  }
+}
+
+function update(dt) {
+  if (S.paused || S.phase === 'start' || S.phase === 'victory' || S.phase === 'defeat') return;
+  S.time += dt;
+  const autoDew = Math.max(4, 8 - (S.deeproot ? 2 : 0));
+  S.dew += autoDew * dt;
+  updatePlants(dt);
+  updateBullets(dt);
+  updateEnemies(dt);
+  if (S.phase === 'playing' || S.phase === 'intermission') updateWaves(dt);
+  for (let i = S.particles.length - 1; i >= 0; i--) {
+    const q = S.particles[i];
+    q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt;
+    if (q.life <= 0) S.particles.splice(i, 1);
+  }
+  for (let i = S.floats.length - 1; i >= 0; i--) {
+    const f = S.floats[i];
+    f.y += f.vy * dt; f.life -= dt;
+    if (f.life <= 0) S.floats.splice(i, 1);
+  }
+  renderUI();
+}
+
+/* ---------------- rendering ---------------- */
+
+function drawBackground() {
+  const th = selectedTheme();
+  ctx.fillStyle = th.sky;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = th.sea;
+  ctx.fillRect(BX + COLS * CW, 0, W - (BX + COLS * CW), H);
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? th.lawnA : th.lawnB;
+      ctx.fillRect(BX + c * CW, BY + r * CH, CW, CH);
+    }
+  }
+  ctx.strokeStyle = th.grid;
+  ctx.lineWidth = 1;
+  for (let c = 0; c <= COLS; c++) {
+    ctx.beginPath(); ctx.moveTo(BX + c * CW, BY); ctx.lineTo(BX + c * CW, BY + ROWS * CH); ctx.stroke();
+  }
+  for (let r = 0; r <= ROWS; r++) {
+    ctx.beginPath(); ctx.moveTo(BX, BY + r * CH); ctx.lineTo(BX + COLS * CW, BY + r * CH); ctx.stroke();
+  }
+  ctx.fillStyle = '#eaf3f0';
+  ctx.fillRect(0, BY, BX - 6, ROWS * CH);
+  ctx.strokeStyle = '#c6d9d2';
+  ctx.strokeRect(0.5, BY + 0.5, BX - 6.5, ROWS * CH - 1);
+
+  const sway = Math.sin(S.time * 2.2) * 4;
+  const fy = BY + ROWS * CH / 2 + sway;
+  ctx.save();
+  ctx.translate(58, fy);
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 + S.time * 0.12;
+    ctx.fillStyle = i % 2 ? '#f5d98a' : '#f0c76b';
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(a) * 22, Math.sin(a) * 22, 16, 9, a, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#e6a955';
+  ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff4d6';
+  ctx.beginPath(); ctx.arc(-4, -4, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#38554e';
+  ctx.font = '600 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('月心花', 58, BY + ROWS * CH / 2 + 48);
+  for (let i = 0; i < 3; i++) {
+    ctx.fillStyle = i < S.hp ? '#d96452' : '#d6e2dd';
+    ctx.beginPath(); ctx.arc(44 + i * 14, BY + ROWS * CH / 2 + 60, 5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.fillStyle = '#54746d';
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('潮蚀者入口 →', BX + COLS * CW + 18, BY + 18);
+
+  const drawFlood = (col, label) => {
+    if (col < 0) return;
+    const x = BX + col * CW;
+    ctx.fillStyle = 'rgba(70, 156, 196, 0.30)';
+    ctx.fillRect(x, BY, CW, ROWS * CH);
+    ctx.strokeStyle = 'rgba(45, 130, 175, 0.65)';
+    ctx.lineWidth = 1.5;
+    for (let k = 0; k < 5; k++) {
+      const yy = BY + 18 + k * CH;
+      ctx.beginPath();
+      for (let xx = x; xx <= x + CW; xx += 6) {
+        const y = yy + Math.sin(xx * 0.08 + S.time * 3 + k) * 3;
+        if (xx === x) ctx.moveTo(xx, y); else ctx.lineTo(xx, y);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#1e6a8a';
+    ctx.font = '600 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x + CW / 2, BY + ROWS * CH / 2);
+  };
+  drawFlood(S.tide.blockCol, '涨潮封锁');
+  drawFlood(S.tide.greedyCol, '贪潮封锁');
+  if (S.tide.surgeRow >= 0 && S.tide.surgeTimer > 0) {
+    const y = BY + S.tide.surgeRow * CH;
+    ctx.fillStyle = 'rgba(80, 175, 210, 0.32)';
+    ctx.fillRect(BX, y, COLS * CW, CH);
+    ctx.strokeStyle = '#3b9fc4';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = BX; x <= BX + COLS * CW; x += 8) {
+      const yy = y + 10 + Math.sin(x * 0.05 - S.time * 7) * 5;
+      if (x === BX) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.stroke();
+  }
+  if (S.tide.frost) {
+    ctx.fillStyle = 'rgba(190, 225, 245, 0.28)';
+    ctx.fillRect(BX, BY, COLS * CW, ROWS * CH);
+    ctx.fillStyle = '#2f6c8a';
+    ctx.font = '600 12px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('霜雾：普通植物攻速 −25%', BX + COLS * CW - 10, BY + 18);
+  }
+
+  ctx.fillStyle = '#e6efeb';
+  ctx.fillRect(0, BY + ROWS * CH + 6, W, H - BY - ROWS * CH - 6);
+  ctx.fillStyle = '#5c7a72';
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'left';
+  const tips = S.treasures.map(t => '【' + t.name + '】').join(' ');
+  ctx.fillText(tips || '提示：种植相邻两株 → 按 G 嫁接 → 每波 2 个接穗', 16, BY + ROWS * CH + 26);
+  if (S.phase === 'intermission') {
+    ctx.fillStyle = '#1f9c8f';
+    ctx.fillText('休整期 ' + Math.ceil(S.interTimer) + 's：可免费铲除 1 株并布阵，随后开始下一波', 16, BY + ROWS * CH + 44);
+  }
+}
+
+function drawPlant(p) {
+  const x = cx(p.c) - p.recoil, y = cy(p.r) + Math.sin(S.time * 3 + p.r + p.c) * 2.5;
+  const def = PLANTS[p.type];
+  ctx.save();
+  ctx.translate(x, y);
+  const grow = clamp(0.62 + (p.age || 3) / 3 * 0.38, 0.62, 1);
+  ctx.scale(grow, grow);
+  ctx.fillStyle = 'rgba(30, 70, 55, 0.10)';
+  ctx.beginPath(); ctx.ellipse(0, 24, 22, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.strokeStyle = '#3f7d5c';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(0, 22); ctx.quadraticCurveTo(-4, 6, 0, -2); ctx.stroke();
+
+  ctx.fillStyle = p.flash > 0 ? '#ffffff' : def.color;
+  ctx.strokeStyle = 'rgba(30,60,50,0.45)';
+  ctx.lineWidth = 1.2;
+  switch (p.type) {
+    case 'dew':
+      ctx.beginPath(); ctx.ellipse(0, 0, 17, 15, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#dff7ea'; ctx.beginPath(); ctx.arc(-5, -4, 5, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'bean':
+      ctx.beginPath(); ctx.arc(-4, 0, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillRect(6, -5, 16, 9);
+      ctx.beginPath(); ctx.arc(22, -0.5, 5, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'frost':
+      for (const [ox, oy, rr] of [[-9,3,10],[7,4,10],[-1,-9,11]]) {
+        ctx.beginPath(); ctx.arc(ox, oy, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      break;
+    case 'stone':
+      ctx.beginPath(); ctx.moveTo(-20, 16); ctx.lineTo(-17, -8); ctx.lineTo(0, -20); ctx.lineTo(17, -8); ctx.lineTo(20, 16); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f6dfba'; ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'thorn':
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a)*10, Math.sin(a)*10); ctx.lineTo(Math.cos(a)*21, Math.sin(a)*21);
+        ctx.lineWidth = 3; ctx.stroke();
+      }
+      ctx.fillStyle = def.color; ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'lamp':
+      ctx.fillRect(-9, -12, 18, 26);
+      ctx.fillStyle = '#fff3bd'; ctx.beginPath(); ctx.arc(0, -1, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = def.color; ctx.beginPath(); ctx.arc(0, -1, 13 + Math.sin(S.time*4)*2, 0, Math.PI * 2); ctx.stroke();
+      break;
+    case 'bomb':
+      ctx.beginPath(); ctx.arc(0, 2, 15, Math.PI, 0); ctx.lineTo(15, 14); ctx.lineTo(-15, 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f7e5d8'; ctx.beginPath(); ctx.ellipse(0, 14, 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'vine':
+      ctx.strokeStyle = def.color; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(0, 0, 13, -0.5, Math.PI * 1.4); ctx.stroke();
+      ctx.fillStyle = '#d7efc6'; ctx.beginPath(); ctx.arc(10, -8, 5, 0, Math.PI * 2); ctx.fill();
+      break;
+  }
+  if (p.shield > 0) {
+    ctx.strokeStyle = '#d6a259'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, 0, 25, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (resonanceOf(p)) {
+    ctx.strokeStyle = TAG_COLOR[resonanceOf(p)]; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 28, 0.3, Math.PI * 1.7); ctx.stroke();
+  }
+  if (p.graftTag) {
+    ctx.fillStyle = TAG_COLOR[p.graftTag];
+    ctx.beginPath(); ctx.arc(20, -18, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.graftTag[0], 20, -18);
+  }
+  if (p.saltWard) {
+    ctx.strokeStyle = '#d9922c'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  if ((p.age || 3) < 3) {
+    ctx.fillStyle = '#54746d';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('生长 ' + Math.ceil(3 - p.age) + 's', cx(p.c), cy(p.r) - 31);
+  }
+
+  if (p.hp < p.maxHp || p.shield > 0) {
+    const bw = 46, bx = cx(p.c) - bw / 2, by = cy(p.r) - 32;
+    ctx.fillStyle = '#dce6e2'; ctx.fillRect(bx, by, bw, 4);
+    ctx.fillStyle = '#3fa37d'; ctx.fillRect(bx, by, bw * clamp(p.hp / p.maxHp, 0, 1), 4);
+    if (p.maxShield > 0) {
+      ctx.fillStyle = '#d6a259';
+      ctx.fillRect(bx, by - 4, bw * clamp(p.shield / p.maxShield, 0, 1), 3);
+    }
+  }
+}
+
+function drawEnemy(e) {
+  const def = ENEMIES[e.type];
+  const bounce = e.freeze > 0 ? 0 : Math.abs(Math.sin(e.step)) * 3;
+  const y = e.y - bounce;
+  ctx.save();
+  ctx.translate(e.x, y);
+  ctx.fillStyle = 'rgba(25, 55, 45, 0.12)';
+  ctx.beginPath(); ctx.ellipse(0, 24, e.boss ? 34 : 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+
+  const leg = Math.sin(e.step) * 5;
+  ctx.strokeStyle = '#4d5d58'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-6, 14); ctx.lineTo(-9 + leg, 24); ctx.moveTo(6, 14); ctx.lineTo(9 - leg, 24); ctx.stroke();
+
+  const fill = e.flash > 0 ? '#ffffff' : e.freeze > 0 ? '#b8ecf5' : e.slow > 0 ? '#9fd2db' : null;
+  if (e.type === 'salt') {
+    ctx.fillStyle = fill || '#c8b49a';
+    ctx.beginPath(); ctx.ellipse(0, 2, 14, 17, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2b3d38'; ctx.beginPath(); ctx.arc(-5, -3, 2, 0, Math.PI*2); ctx.arc(5, -3, 2, 0, Math.PI*2); ctx.fill();
+  } else if (e.type === 'shell') {
+    ctx.fillStyle = fill || '#7d96a8';
+    ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = fill || '#4c687a';
+    ctx.beginPath(); ctx.ellipse(-14, 0, 8, 14, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#22363a'; ctx.beginPath(); ctx.arc(4, -4, 2.5, 0, Math.PI*2); ctx.fill();
+  } else if (e.type === 'eel') {
+    ctx.fillStyle = fill || '#69a9b0';
+    ctx.beginPath(); ctx.ellipse(0, 0, 21, 10, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(28, -8); ctx.lineTo(28, 8); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#1e3b3a'; ctx.beginPath(); ctx.arc(-11, -2, 2, 0, Math.PI*2); ctx.fill();
+  } else if (e.type === 'root') {
+    ctx.fillStyle = fill || '#8b6c62';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = i * Math.PI / 5, rr = i % 2 ? 12 : 19;
+      if (i === 0) ctx.moveTo(Math.cos(a)*rr, Math.sin(a)*rr); else ctx.lineTo(Math.cos(a)*rr, Math.sin(a)*rr);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f0d8a8'; ctx.beginPath(); ctx.arc(-4, -3, 2.5, 0, Math.PI*2); ctx.arc(4, -3, 2.5, 0, Math.PI*2); ctx.fill();
+  } else {
+    ctx.fillStyle = fill || '#4c6f80';
+    ctx.beginPath(); ctx.roundRect(-30, -32, 60, 58, 12); ctx.fill();
+    ctx.fillStyle = '#335261';
+    ctx.fillRect(-34, -10, 10, 30); ctx.fillRect(24, -10, 10, 30);
+    ctx.fillStyle = '#f3d489'; ctx.beginPath(); ctx.arc(-9, -12, 4, 0, Math.PI*2); ctx.arc(9, -12, 4, 0, Math.PI*2); ctx.fill();
+    if (e.shieldUp) {
+      ctx.strokeStyle = '#5fd0dc'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, -2, 40, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#1e6a8a'; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('双特性破盾', 0, -48);
+    }
+  }
+  ctx.restore();
+
+  const bw = e.boss ? 68 : 36, bx = e.x - bw / 2, by = y - (e.boss ? 42 : 26);
+  ctx.fillStyle = '#dce6e2'; ctx.fillRect(bx, by, bw, 4);
+  ctx.fillStyle = e.boss ? '#d9922c' : '#d96452';
+  ctx.fillRect(bx, by, bw * clamp(e.hp / e.maxHp, 0, 1), 4);
+}
+
+function drawBullets() {
+  for (const b of S.bullets) {
+    ctx.strokeStyle = b.color; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(b.x - 14, b.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.fillStyle = b.color;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.slow > 0 ? 5.5 : 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawEffects() {
+  for (const q of S.particles) {
+    ctx.globalAlpha = clamp(q.life * 1.5, 0, 1);
+    ctx.fillStyle = q.color;
+    ctx.beginPath(); ctx.arc(q.x, q.y, q.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center';
+  ctx.font = '600 11px sans-serif';
+  for (const f of S.floats) {
+    ctx.globalAlpha = clamp(f.life, 0, 1);
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawOverlays() {
+  if (S.hover && S.mode === 'plant' && S.selected && S.phase !== 'start') {
+    const { r, c } = S.hover;
+    if (!plantAt(r, c) && !isBlocked(r, c)) {
+      ctx.globalAlpha = 0.45;
+      const ghost = { type:S.selected, r, c, graftTag:null, recoil:0, flash:0, shield:0, maxShield:0, saltWard:false };
+      drawPlant(ghost);
+      ctx.globalAlpha = 1;
+    }
+  }
+  if (S.graftMain && S.mode === 'graft') {
+    const m = S.graftMain;
+    ctx.strokeStyle = '#1f9c8f'; ctx.lineWidth = 2;
+    ctx.strokeRect(BX + m.c * CW + 3, BY + m.r * CH + 3, CW - 6, CH - 6);
+    for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+      const r = m.r + dr, c = m.c + dc;
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
+      const d = plantAt(r, c);
+      if (d && !isGraft(d) && d.age >= 3) {
+        ctx.strokeStyle = '#d9922c'; ctx.lineWidth = 2;
+        ctx.strokeRect(BX + c * CW + 3, BY + r * CH + 3, CW - 6, CH - 6);
+      }
+    }
+  }
+  if (S.mode === 'graft' && !S.graftMain) {
+    ctx.fillStyle = 'rgba(31, 156, 143, 0.9)';
+    ctx.font = '600 13px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('嫁接模式：先点主体植物，再点相邻植物', BX + COLS * CW / 2, BY - 18);
+  }
+  if (S.mode === 'shovel') {
+    ctx.fillStyle = 'rgba(217, 100, 82, 0.9)';
+    ctx.font = '600 13px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('铲除模式：点击要移除的植物', BX + COLS * CW / 2, BY - 18);
+  }
+}
+
+function drawTutorial() {
+  if (S.tut >= 6 || S.phase === 'start') return;
+  const x = BX, y = 16, w = COLS * CW, h = 46;
+  ctx.fillStyle = '#1b6e64';
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '600 15px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(TUT_TEXT[S.tut], x + 16, y + 29);
+  ctx.fillStyle = '#bfe3dc';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('点此横幅跳过引导', x + w - 14, y + 29);
+  if (S.tut === 1) {
+    ctx.strokeStyle = '#e0a83c'; ctx.lineWidth = 3;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(BX + 2, BY + 2, COLS * CW - 4, ROWS * CH - 4);
+    ctx.setLineDash([]);
+  }
+}
+
+function render() {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  for (const p of S.plants) drawPlant(p);
+  for (const e of S.enemies) drawEnemy(e);
+  drawBullets();
+  drawEffects();
+  drawOverlays();
+  drawTutorial();
+}
+
+function renderUI() {
+  $('s-dew').textContent = Math.floor(S.dew);
+  $('s-graft').textContent = S.grafts + '/' + S.graftCap;
+  $('s-hp').textContent = S.hp + '/3';
+  $('s-wave').textContent = S.wave + '/10';
+  $('s-coin').textContent = S.meta.coins;
+  $('s-dia').textContent = S.meta.diamonds;
+  $('combo-count').textContent = '图鉴 ' + S.meta.discovered.length + '/36';
+  const total = S.spawnQueue.length + S.enemies.length;
+  const done = WAVES[Math.max(0, S.wave - 1)].list.length;
+  $('wave-progress').style.width = (S.phase === 'playing' ? clamp((done - total) / done * 100, 0, 100) : 0) + '%';
+  const phaseNames = { start:'准备开始', prep:'准备布阵', playing:'战斗中', intermission:'休整期', victory:'胜利', defeat:'失败' };
+  $('phase-text').textContent = phaseNames[S.phase] + (S.paused ? ' · 已暂停' : '');
+  $('btn-pause').textContent = S.paused ? '继续' : '暂停';
+  const list = $('plant-list');
+  const sig = [S.selected, S.mode, S.allPlants, S.meta.coins, S.tut, S.meta.unlocked.join(',')].join('|');
+  if (sig !== renderUI.lastSig) {
+    renderUI.lastSig = sig;
+    list.innerHTML = PKEYS.map((k, i) => {
+      const d = PLANTS[k];
+      const unlocked = S.allPlants || S.meta.unlocked.includes(k);
+      const focus = (S.tut === 0 && k === 'dew') || (S.tut === 2 && k === 'bean');
+      return '<button class="pcard ' + (S.selected === k && S.mode === 'plant' ? 'selected ' : '') + (focus ? 'tut-focus ' : '') + (!unlocked ? 'locked' : '') + '" data-p="' + k + '">' +
+        '<div class="top"><span class="nm">' + (i+1) + '. ' + d.name + '</span><span class="cost">' + (unlocked ? d.cost + ' 露水' : d.unlock + ' 金币') + '</span></div>' +
+        '<div class="desc">' + d.desc + '</div><span class="tag">' + d.tag + (unlocked ? '' : ' · 点击解锁') + '</span></button>';
+    }).join('');
+    list.querySelectorAll('[data-p]').forEach(b => b.onclick = () => {
+      const k = b.dataset.p, d = PLANTS[k];
+      if (!S.allPlants && !S.meta.unlocked.includes(k)) {
+        if (S.meta.coins >= d.unlock) {
+        S.meta.coins -= d.unlock; S.meta.unlocked.push(k); saveMeta();
+        Sound.play('coin');
+        log('解锁植物：' + d.name);
+          S.selected = k; setMode('plant');
+        } else { info('解锁 ' + d.name + ' 需要 ' + d.unlock + ' 金币，当前 ' + S.meta.coins + '。'); }
+      } else {
+        S.selected = k; setMode('plant');
+        info('已选中 <strong>' + d.name + '</strong>（' + d.tag + '）。现在点左边草坪的空格就能种下。');
+        if (S.tut === 0 && k === 'dew') S.tut = 1;
+        else if (S.tut === 2 && k === 'bean') S.tut = 3;
+      }
+      renderUI();
+    });
+  }
+}
+
+function setMode(m) {
+  S.mode = m;
+  if (m !== 'graft') S.graftMain = null;
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+  if (m === 'graft') info('嫁接模式：点击主体植物 → 点击上下左右相邻的另一株（各需种下 ≥3 秒，消耗 1 接穗）。');
+  if (m === 'shovel') info('铲除模式：休整期免费 1 次；战斗中普通植物 10 露水、嫁接体 25 露水。');
+  if (m === 'inspect') info('查看模式：点击任意植物查看其特性与共鸣效果。');
+}
+
+function cellFromEvent(ev) {
+  const rect = cvs.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (W / rect.width);
+  const y = (ev.clientY - rect.top) * (H / rect.height);
+  const c = Math.floor((x - BX) / CW), r = Math.floor((y - BY) / CH);
+  if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return null;
+  return { r, c };
+}
+
+cvs.addEventListener('mousemove', ev => { S.hover = cellFromEvent(ev); });
+cvs.addEventListener('mouseleave', () => { S.hover = null; });
+cvs.addEventListener('click', ev => {
+  if (S.paused || S.phase === 'start' || S.phase === 'victory' || S.phase === 'defeat') return;
+  const rect = cvs.getBoundingClientRect();
+  const py = (ev.clientY - rect.top) * (H / rect.height);
+  if (py < BY && S.tut < 6) {
+    S.tut = 6;
+    info('已跳过新手引导。选右侧植物卡片 → 点草坪空格种植；按 G 嫁接。');
+    renderUI();
+    return;
+  }
+  const cell = cellFromEvent(ev);
+  if (!cell) return;
+  const p = plantAt(cell.r, cell.c);
+  if (S.mode === 'plant') {
+    if (p) { inspectPlant(p); return; }
+    if (!S.selected) { info('先在右侧选择一株植物。'); return; }
+    addPlant(S.selected, cell.r, cell.c);
+  } else if (S.mode === 'graft') {
+    if (!p) { info('请点击一株已种植的植物。'); return; }
+    if (!S.graftMain) {
+      if (isGraft(p)) { info('嫁接体不能再次作为材料。'); return; }
+      if (p.age < 3) { info('这株植物还需 ' + Math.ceil(3 - p.age) + ' 秒才能嫁接。'); return; }
+      S.graftMain = p;
+      info('已选主体：<strong>' + PLANTS[p.type].name + '</strong>。现在点击相邻的一株作为接穗（提供特性）。');
+    } else {
+      if (S.graftMain === p) { S.graftMain = null; info('已取消主体选择。'); return; }
+      doGraft(S.graftMain, p);
+    }
+  } else if (S.mode === 'shovel') {
+    if (!p) return;
+    let refund = 0;
+    if (S.phase === 'intermission') {
+      if (S.freeRemoveUsed) { info('休整期免费铲除已用，战斗中铲除需花费露水。'); return; }
+      S.freeRemoveUsed = true; refund = 0;
+    } else if (S.backflow && !S.backflowUsed) {
+      S.backflowUsed = true; refund = PLANTS[p.type].cost + (isGraft(p) ? 25 : 0);
+    } else {
+      const cost = isGraft(p) ? 25 : 10;
+      if (S.dew < cost) { info('铲除需要 ' + cost + ' 露水。'); return; }
+      S.dew -= cost;
+    }
+    removePlant(p, refund);
+    Sound.play('shovel');
+    log('铲除 ' + PLANTS[p.type].name + (refund ? '，返还 ' + refund + ' 露水' : ''));
+    info('已铲除植物。');
+    renderUI();
+  } else if (S.mode === 'inspect') {
+    if (p) inspectPlant(p); else info('点击一株植物查看信息。');
+  }
+});
+
+function inspectPlant(p) {
+  const def = PLANTS[p.type];
+  const t = traitsOf(p);
+  const res = resonanceOf(p);
+  let html = '<strong>' + def.name + (isGraft(p) ? ' · 嫁接体' : '') + '</strong>　HP ' + Math.ceil(p.hp) + '/' + p.maxHp;
+  if (p.shield > 0) html += '　护壁 ' + Math.ceil(p.shield);
+  html += '<br>特性：' + t.map(x => '<span class="badge">' + x + '</span>').join('');
+  if (res) html += '<br><strong>共鸣升级：' + res + '</strong>（行为变化，非数值翻倍）';
+  else if (isGraft(p)) html += '<br>接穗特性附加于主体；同种嫁接可触发共鸣。';
+  if (p.saltWard) html += '<br>盐晶护符：免疫一次伤害。';
+  info(html);
+}
+
+function renderThemes() {
+  $('theme-grid').innerHTML = THEMES.map(t => {
+    const owned = t.cost === 0 || S.meta.theme === t.id || S.meta.diamonds >= t.cost;
+    const active = S.meta.theme === t.id;
+    return '<button class="themebtn ' + (active ? 'active' : '') + '" data-th="' + t.id + '">' +
+      '<div style="font-weight:600">' + t.name + '</div>' +
+      '<div class="hint">' + (active ? '使用中' : t.cost === 0 ? '默认' : owned ? '点击切换 · ' + t.cost + ' 钻石' : '需 ' + t.cost + ' 钻石') + '</div></button>';
+  }).join('');
+  $('theme-grid').querySelectorAll('[data-th]').forEach(b => b.onclick = () => {
+    const t = THEMES.find(x => x.id === b.dataset.th);
+    if (t.cost > 0 && S.meta.theme !== t.id && !S.meta.ownedThemes?.includes(t.id)) {
+      if (S.meta.diamonds < t.cost) { info('钻石不足，需要 ' + t.cost + '。'); return; }
+      S.meta.diamonds -= t.cost;
+      S.meta.ownedThemes = (S.meta.ownedThemes || []).concat(t.id);
+    }
+    S.meta.theme = t.id; saveMeta(); renderThemes(); renderUI();
+  });
+}
+
+$('btn-sound').onclick = () => {
+  S.meta.sound = !S.meta.sound;
+  saveMeta();
+  $('btn-sound').textContent = '音效：' + (S.meta.sound ? '开' : '关');
+  Sound.play('ui');
+};
+$('btn-sound').textContent = '音效：' + (S.meta.sound ? '开' : '关');
+$('vol').value = Math.round(S.meta.volume * 100);
+$('vol').oninput = ev => {
+  S.meta.volume = +ev.target.value / 100;
+  saveMeta();
+};
+$('vol').onchange = () => Sound.play('ui');
+document.addEventListener('pointerdown', () => { Sound.unlocked = true; Sound.init(); }, { once:true });
+document.addEventListener('keydown', () => { Sound.unlocked = true; Sound.init(); }, { once:true });
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('button');
+  if (b && b.id !== 'btn-sound') Sound.play('ui');
+});
+
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+$('btn-pause').onclick = () => { if (S.phase === 'playing' || S.phase === 'intermission') { S.paused = !S.paused; renderUI(); } };
+$('btn-restart').onclick = () => { newRun(); };
+  $('btn-wave').onclick = () => { if (S.phase === 'intermission' || S.phase === 'prep') startWave(S.wave + 1); };
+$('btn-skip').onclick = () => { if (S.phase === 'intermission' || S.phase === 'prep') startWave(S.wave + 1); };
+$('btn-start').onclick = () => { $('ov-start').hidden = true; newRun(); };
+$('btn-start-all').onclick = () => { S.allPlants = true; $('chk-allplants').checked = true; $('ov-start').hidden = true; newRun(); };
+$('chk-allplants').onchange = ev => { S.allPlants = ev.target.checked; renderUI(); };
+$('btn-again').onclick = () => { newRun(); };
+$('btn-help').onclick = () => { $('ov-help').hidden = false; };
+$('btn-help-close').onclick = () => { $('ov-help').hidden = true; };
+$('btn-themes').onclick = () => { renderThemes(); $('ov-themes').hidden = false; };
+$('btn-themes-close').onclick = () => { $('ov-themes').hidden = true; };
+$('btn-treasure-skip').onclick = () => pickTreasure(null);
+
+window.addEventListener('keydown', ev => {
+  if (ev.target.tagName === 'INPUT') return;
+  const k = ev.key.toLowerCase();
+  if (k >= '1' && k <= '8') { S.selected = PKEYS[+k - 1]; setMode('plant'); renderUI(); }
+  else if (k === 'g') setMode('graft');
+  else if (k === 'x') setMode('shovel');
+  else if (k === ' ') { ev.preventDefault(); $('btn-pause').click(); }
+});
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+if (new URLSearchParams(location.search).get('autostart') === '1') {
+  $('ov-start').hidden = true;
+  newRun();
+}
+
+if (new URLSearchParams(location.search).get('demo') === '1') {
+  S.allPlants = true;
+  $('chk-allplants').checked = true;
+  $('ov-start').hidden = true;
+  newRun();
+  S.tut = 6;
+  S.dew = 1000;
+  addPlant('dew', 0, 0);
+  addPlant('bean', 1, 1);
+  addPlant('frost', 1, 2);
+  addPlant('stone', 2, 3);
+  addPlant('thorn', 3, 2);
+  addPlant('vine', 3, 3);
+  S.plants.forEach(p => { p.age = 5; });
+  const bean = S.plants.find(p => p.type === 'bean');
+  const frost = S.plants.find(p => p.type === 'frost');
+  doGraft(bean, frost);
+  startWave(1);
+  const steps = +new URLSearchParams(location.search).get('step') || 0;
+  for (let i = 0; i < Math.min(8000, steps); i++) {
+    if (!$('ov-treasure').hidden) pickTreasure(S.treasureChoices[0]);
+    if (S.phase === 'intermission' && S.interTimer < 11.5) startWave(S.wave + 1);
+    if (S.phase === 'victory' || S.phase === 'defeat') break;
+    update(0.05);
+  }
+}
+
+renderUI();
+requestAnimationFrame(loop);
+})();

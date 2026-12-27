@@ -140,7 +140,7 @@ const Sound = {
 };
 
 const PLANTS = {
-  dew:   { name:'露珠草', cost:50,  hp:180, tag:'产出', color:'#57c48b', desc:'每 8 秒产 25 露水',        unlock:0 },
+  dew:   { name:'露珠草', cost:50,  hp:180, tag:'产出', color:'#57c48b', desc:'每 8 秒产 22 露水',        unlock:0 },
   bean:  { name:'豆藤',   cost:75,  hp:200, tag:'连射', color:'#4c9fe0', dmg:20, rate:0.9, desc:'直线 20 伤 / 0.9 秒', unlock:0 },
   frost: { name:'霜莓',   cost:100, hp:190, tag:'冰缓', color:'#5fd0dc', dmg:12, rate:1.2, desc:'12 伤 + 减速 30%', unlock:0 },
   stone: { name:'石莲',   cost:50,  hp:450, tag:'护壁', color:'#d6a259', thorns:5, desc:'阻挡，反伤 5', unlock:0 },
@@ -169,11 +169,11 @@ const WAVES = [
   { list:['salt','salt','shell','salt','salt','salt','salt'], interval:1.9, label:'硬壳出现' },
   { list:['salt','salt','shell','eel','salt','shell','salt','salt','eel'], interval:1.8, label:'涨潮 · 最右列封锁', tide:'high' },
   { list:['salt','shell','eel','salt','root','salt','shell','eel','salt','salt'], interval:1.7, label:'蚀根者' },
-  { list:['salt','salt','shell','shell','root','eel','salt','root','salt','shell','salt'], interval:1.6, label:'双重压力' },
-  { list:['salt','eel','root','salt','shell','eel','root','salt','shell','eel','root','salt'], interval:1.55, label:'霜雾 · 嫁接体免疫', tide:'frost' },
-  { list:['salt','shell','shell','eel','root','salt','eel','root','shell','salt','salt','root','eel'], interval:1.45, label:'潮线逼近' },
-  { list:['salt','salt','shell','root','eel','shell','root','salt','eel','shell','root','salt','eel','salt'], interval:1.35, label:'决战前夜' },
-  { list:['titan','salt','shell','root','eel','salt','shell','root','salt','eel','shell','root','salt'], interval:1.6, label:'退潮 · 潮汐巨像', tide:'surge' }
+  { list:['salt','salt','shell','shell','root','eel','salt','root','shell','salt','root','salt'], interval:1.5, label:'双重压力' },
+  { list:['salt','eel','root','salt','shell','eel','root','shell','salt','eel','root','shell','eel','salt'], interval:1.4, label:'霜雾 · 嫁接体免疫', tide:'frost' },
+  { list:['salt','shell','shell','eel','root','salt','eel','root','shell','root','salt','salt','root','eel','shell'], interval:1.3, label:'潮线逼近' },
+  { list:['salt','salt','shell','root','eel','shell','root','salt','eel','shell','root','salt','eel','root','shell','salt'], interval:1.2, label:'决战前夜' },
+  { list:['titan','salt','shell','root','eel','salt','shell','root','shell','eel','root','salt','shell','root','salt','eel'], interval:1.4, label:'退潮 · 潮汐巨像', tide:'surge' }
 ];
 
 const TREASURES = [
@@ -381,7 +381,7 @@ function startWave(n) {
   $('ov-treasure').hidden = true;
   log('第 ' + n + ' 波 · ' + w.label + '（接穗补至 ' + S.grafts + '）');
   if (w.tide === 'high') log('提示：涨潮封锁最右一列，本波不可在该列种植。');
-  if (w.tide === 'frost') log('提示：霜雾使普通植物攻速 −25%，嫁接体免疫。');
+  if (w.tide === 'frost') log('提示：霜雾使普通植物攻速 −35%，嫁接体免疫。');
   if (w.tide === 'surge') log('提示：每 18 秒随机一行涌浪；巨像护盾需两种不同嫁接特性同时命中。');
   $('btn-wave').textContent = '第 ' + n + ' 波进行中';
   $('btn-wave').disabled = true;
@@ -564,7 +564,7 @@ function updatePlants(dt) {
     for (const q of S.plants) {
       if (q !== p && q.r === p.r && hasTrait(q, '增幅')) rate += (resonanceOf(q) === '增幅' ? 0.35 : PLANTS[q.type].aura || 0.2);
     }
-    if (S.tide.frost && !isGraft(p)) rate *= 0.75;
+    if (S.tide.frost && !isGraft(p)) rate *= 0.65;
     if (S.moonleaf && isGraft(p)) rate *= 1.15;
 
     const dmg = shootDamage(p);
@@ -580,7 +580,7 @@ function updatePlants(dt) {
     if (tags.includes('产出')) {
       p.prodCd -= dt;
       if (p.prodCd <= 0) {
-        const amt = Math.round((res === '产出' ? 35 : 25) * (S.greedy ? 1.25 : 1));
+        const amt = Math.round((res === '产出' ? 30 : 22) * (S.greedy ? 1.25 : 1));
         S.dew += amt;
         Sound.play('dew');
         floatText(cx(p.c), cy(p.r) - 18, '+' + amt + ' 露水', '#2a9d8f');
@@ -767,8 +767,8 @@ function updateWaves(dt) {
 function update(dt) {
   if (S.paused || S.phase === 'start' || S.phase === 'victory' || S.phase === 'defeat') return;
   S.time += dt;
-  const autoDew = Math.max(4, 8 - (S.deeproot ? 2 : 0));
-  S.dew += autoDew * dt;
+  const autoDew = Math.max(3, 5 - (S.deeproot ? 2 : 0));
+  if (S.phase === 'playing' || S.phase === 'intermission') S.dew += autoDew * dt;
   updatePlants(dt);
   updateBullets(dt);
   updateEnemies(dt);
@@ -885,7 +885,7 @@ function drawBackground() {
     ctx.fillStyle = '#2f6c8a';
     ctx.font = '600 12px sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText('霜雾：普通植物攻速 −25%', BX + COLS * CW - 10, BY + 18);
+    ctx.fillText('霜雾：普通植物攻速 −35%', BX + COLS * CW - 10, BY + 18);
   }
 
   ctx.fillStyle = '#e6efeb';
@@ -1196,6 +1196,47 @@ function renderUI() {
       renderUI();
     });
   }
+  list.querySelectorAll('[data-p]').forEach(b => {
+    const d = PLANTS[b.dataset.p];
+    const unlocked = S.allPlants || S.meta.unlocked.includes(b.dataset.p);
+    b.classList.toggle('poor', unlocked && S.dew < d.cost);
+  });
+
+  const previewNo = S.phase === 'prep' ? 1 : (S.phase === 'intermission' ? S.wave + 1 : S.wave);
+  const w = WAVES[clamp(previewNo, 1, 10) - 1];
+  if (S.phase === 'playing') {
+    $('wave-preview').innerHTML = '<strong>第 ' + S.wave + ' 波 · ' + w.label + '</strong><br>剩余 ' + (S.spawnQueue.length + S.enemies.length) + ' 只潮蚀者';
+  } else {
+    const counts = {};
+    w.list.forEach(t => counts[t] = (counts[t] || 0) + 1);
+    const desc = Object.keys(counts).map(t => ENEMIES[t].name + '×' + counts[t]).join('、');
+    $('wave-preview').innerHTML = '<strong>第 ' + previewNo + ' 波 · ' + w.label + '</strong><br>' + desc;
+  }
+  $('treasure-list').textContent = S.treasures.length ? '宝物：' + S.treasures.map(t => t.name).join(' · ') : '';
+}
+
+const RESONANCE_DESC = {
+  '连射':'穿透 2 个目标', '冰缓':'命中冻结 0.8 秒', '护壁':'护壁缓慢自愈',
+  '产出':'产露水并额外发射', '溅射':'溅射范围扩至 2 格', '增幅':'同行攻速 +35% 且自身开火',
+  '爆裂':'5 格大爆炸 160 伤', '牵引':'拉回 2 格并附加 20 伤'
+};
+
+function renderCodex() {
+  const items = [];
+  for (let i = 0; i < PKEYS.length; i++) {
+    for (let j = i; j < PKEYS.length; j++) {
+      const a = PKEYS[i], b = PKEYS[j], ta = PLANTS[a].tag, tb = PLANTS[b].tag;
+      const key = [ta, tb].sort().join('+');
+      const found = S.meta.discovered.includes(key);
+      const title = found ? (ta === tb ? ta + ' × 共鸣' : PLANTS[a].name + ' + ' + tb) : '???';
+      const desc = found ? (ta === tb ? RESONANCE_DESC[ta] : '主体 ' + PLANTS[a].name + ' + 附加「' + tb + '」特性') : '未发现 · 试试嫁接相邻两株';
+      items.push('<div class="choice ' + (found ? '' : 'unknown') + '"><div class="cn">' +
+        (found ? '<span style="color:' + TAG_COLOR[tb] + '">● </span>' : '') + title +
+        '</div><div class="cd">' + desc + '</div></div>');
+    }
+  }
+  $('codex-grid').innerHTML = items.join('');
+  $('codex-count').textContent = '已发现 ' + S.meta.discovered.length + ' / 36';
 }
 
 function setMode(m) {
@@ -1334,6 +1375,8 @@ $('btn-help').onclick = () => { $('ov-help').hidden = false; };
 $('btn-help-close').onclick = () => { $('ov-help').hidden = true; };
 $('btn-themes').onclick = () => { renderThemes(); $('ov-themes').hidden = false; };
 $('btn-themes-close').onclick = () => { $('ov-themes').hidden = true; };
+$('btn-codex').onclick = () => { renderCodex(); $('ov-codex').hidden = false; };
+$('btn-codex-close').onclick = () => { $('ov-codex').hidden = true; };
 $('btn-treasure-skip').onclick = () => pickTreasure(null);
 
 window.addEventListener('keydown', ev => {
@@ -1384,6 +1427,8 @@ if (new URLSearchParams(location.search).get('demo') === '1') {
     update(0.05);
   }
 }
+
+window.__TIDE = { S, update, addPlant, doGraft, removePlant, startWave, pickTreasure, setMode, PLANTS, WAVES, newRun };
 
 renderUI();
 requestAnimationFrame(loop);

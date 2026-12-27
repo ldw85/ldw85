@@ -159,11 +159,15 @@ canvas { display: block; width: 100%; height: 100%; }
 .pcard:hover { border-color: var(--teal); background: #f0f9f5; }
 .pcard.selected { border-color: var(--teal); background: var(--teal-soft); font-weight: 500; }
 .pcard.locked { opacity: 0.55; box-shadow: inset 3px 0 0 #c3ccc8; }
+.pcard.poor { opacity: 0.72; }
+.pcard.poor .cost { color: var(--coral); }
+.choice.unknown { opacity: 0.5; }
+.choice.unknown .cn { color: var(--muted); }
 .pcard.tut-focus { border-color: var(--amber); background: var(--amber-soft); box-shadow: inset 3px 0 0 var(--amber); animation: tutPulse 1.2s ease-in-out infinite; }
 @keyframes tutPulse { 0%,100% { border-color: var(--amber); } 50% { border-color: #e8a944; } }
-.pcard .top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
-.pcard .nm { font-weight: 600; font-size: 12px; }
-.pcard .cost { font-size: 11px; color: var(--teal); font-weight: 600; }
+.pcard .top { display: flex; justify-content: space-between; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.pcard .nm { font-weight: 600; font-size: 11.5px; white-space: nowrap; }
+.pcard .cost { font-size: 10.5px; color: var(--teal); font-weight: 600; white-space: nowrap; flex-shrink: 0; }
 .pcard .desc { font-size: 10.5px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
 .pcard .tag {
   display: inline-block;

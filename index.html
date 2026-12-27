@@ -54,12 +54,19 @@
     <div class="card">
       <h2>植物 <small>点击解锁 / 种植</small></h2>
       <div class="plants" id="plant-list"></div>
-      <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px">
+      <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <label class="hint" style="display:flex;align-items:center;gap:5px;cursor:pointer">
           <input type="checkbox" id="chk-allplants"> 全植物试玩
         </label>
-        <button id="btn-skip" style="padding:4px 8px;font-size:11px">跳过休整</button>
+        <button id="btn-codex" style="padding:4px 8px;font-size:11px">组合图鉴</button>
+        <button id="btn-skip" style="padding:4px 8px;font-size:11px">开始下一波</button>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>下波预告 <small>提前布阵</small></h2>
+      <div class="info" id="wave-preview" style="min-height:38px">准备阶段：先种露珠草与豆藤</div>
+      <div class="hint" id="treasure-list" style="margin-top:4px"></div>
     </div>
 
     <div class="card">
@@ -128,6 +135,15 @@
     <p>每首次通关第 5 波与第 10 波各获得 10 钻石。</p>
     <div class="themegrid" id="theme-grid"></div>
     <div class="actions"><button id="btn-themes-close">关闭</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="ov-codex" hidden>
+  <div class="modal">
+    <h2>组合图鉴 <small id="codex-count" style="color:var(--muted);font-weight:400"></small></h2>
+    <p>8 种植物 × 2 种特性 = 36 种组合。同名嫁接触发「共鸣」，改变行为而非单纯翻倍数值。</p>
+    <div class="choices" id="codex-grid" style="grid-template-columns:repeat(3,1fr);max-height:52vh;overflow:auto"></div>
+    <div class="actions"><button id="btn-codex-close">关闭</button></div>
   </div>
 </div>
 
